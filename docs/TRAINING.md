@@ -170,7 +170,7 @@ No GPU at home? Open [colab.research.google.com](https://colab.research.google.c
 
 Cell 1, get the repo and packages:
 ```
-!git clone https://github.com/Bodila51/tv-butler.git
+!git clone https://github.com/Bodila51/uncensored-AImodel-for-TV.git tv-butler
 %cd tv-butler
 !pip install -q -U "transformers>=5" peft trl datasets accelerate sentencepiece
 ```

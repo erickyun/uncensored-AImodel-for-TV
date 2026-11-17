@@ -31,7 +31,7 @@ Open Termux:Boot once so Android registers it. Open Termux:API once too.
 Open Termux and paste:
 
 ```bash
-pkg install -y git && git clone https://github.com/Bodila51/tv-butler ~/tv-butler && bash ~/tv-butler/install.sh
+pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
 ```
 
 It takes 30 to 60 minutes. It builds llama.cpp on the box, so the box will get warm and Termux will look busy. Leave it alone. Keep the screen on if the box sleeps and kills the build.

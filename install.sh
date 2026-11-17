@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # TV Butler installer. Run inside Termux on the Android TV box:
-#   pkg install -y git && git clone https://github.com/Bodila51/tv-butler ~/tv-butler && bash ~/tv-butler/install.sh
+#   pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
 # Options: --yes (no questions, take defaults)  --skip-build  --skip-model  --skip-pkg  --no-telegram
 # Safe to run again: finished steps are skipped or refreshed.
 set -uo pipefail

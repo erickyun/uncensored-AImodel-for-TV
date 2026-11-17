@@ -1,4 +1,4 @@
-# TV Butler
+# Uncensored AI model for TV (TV Butler)
 
 TV Butler is a small uncensored language model that runs inside your Android TV box and controls the box itself. You tell it "play Dune" in Telegram, or say it to Siri, and it types the search into YouTube on the screen and starts the first result. It also does pause, volume, channels, subtitles, a sleep timer, TV on/off over HDMI-CEC, and it can read any text out loud through the TV speakers. By default it is a sarcastic, slightly rude butler that roasts what you picked.
 
@@ -42,7 +42,7 @@ Full list with example phrasings: [docs/COMMANDS.md](docs/COMMANDS.md).
 Run this in Termux on the box:
 
 ```bash
-pkg install -y git && git clone https://github.com/Bodila51/tv-butler ~/tv-butler && bash ~/tv-butler/install.sh
+pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
 ```
 
 It takes 30 to 60 minutes because it builds llama.cpp on the box. Do the prerequisite steps first and watch the TV once for the USB debugging prompt. Step by step: [docs/INSTALL.md](docs/INSTALL.md).
