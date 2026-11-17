@@ -10,7 +10,7 @@
   --ink:#F7F7F8; --ink2:#9CA3AD; --ink3:#5C6370;
   --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.16);
   --accent:#34D399;
-  --sans:"Space Grotesk","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sans:system-ui,Roboto,"Segoe UI","Helvetica Neue",Arial,sans-serif; /* offline TV page: only system fonts exist on the box */
   --mono:"IBM Plex Mono",ui-monospace,Consolas,"Roboto Mono","DejaVu Sans Mono",monospace;
 }
 *{box-sizing:border-box;margin:0}
@@ -21,8 +21,7 @@ header{position:sticky;top:0;z-index:10;background:var(--ground);padding:40px 72
 h1{font-size:56px;line-height:1.05;letter-spacing:-.03em;font-weight:600;color:var(--ink)}
 .chip{display:inline-flex;align-items:center;gap:14px;font-family:var(--mono);font-size:24px;color:var(--ink2);
   border:1px solid var(--line2);border-radius:6px;padding:8px 20px;background:var(--panel)}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--accent);animation:pulse 3s ease-in-out infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--accent)}
 .search{display:flex;align-items:center;gap:24px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:0 32px;height:96px;
   transition:border-color .15s ease-out,box-shadow .15s ease-out}
 .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px rgba(52,211,153,.35),0 0 24px rgba(52,211,153,.25)}
