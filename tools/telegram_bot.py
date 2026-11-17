@@ -8,10 +8,24 @@ Messages travel through Telegram's servers, so this door needs internet (the pho
 """
 import json
 import os
+import socket
 import sys
 import time
 import urllib.parse
 import urllib.request
+
+# Force IPv4 for DNS: on some boxes IPv6 connects to api.telegram.org hung for 40-80 s
+# (IPv4: 15/15 requests under 0.7 s), so replies took a minute or more.
+_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_first(host, port, family=0, type=0, proto=0, flags=0):
+    res = _getaddrinfo(host, port, family, type, proto, flags)
+    v4 = [r for r in res if r[0] == socket.AF_INET]
+    return v4 or res
+
+
+socket.getaddrinfo = _ipv4_first
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "butler"))
@@ -33,13 +47,67 @@ def api(method, **params):
 
 
 def butler_say(text):
+    """Reply text, or the full dict when the butler wants to ask settings ("ask" key)."""
     body = json.dumps({"text": text, "chat": "telegram"}).encode()
     req = urllib.request.Request(BUTLER + "/say", body, {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=200) as r:
-            return json.load(r).get("reply") or "Done."
+            d = json.load(r)
+        return d if d.get("ask") else (d.get("reply") or "Done.")
     except Exception as e:
         return f"The butler is not answering ({e.__class__.__name__}). Try /status."
+
+
+def butler_choose(aid, value):
+    body = json.dumps({"id": aid, "value": value}).encode()
+    req = urllib.request.Request(BUTLER + "/choose", body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except Exception as e:
+        return {"reply": f"The butler is not answering ({e.__class__.__name__}). Try /status.", "done": True}
+
+
+def ask_message(chat, ask):
+    """Send one question as an inline keyboard: callback_data = ask:<id>:<value>."""
+    buttons = [{"text": label, "callback_data": f"ask:{ask['id']}:{value}"} for label, value in ask["options"]]
+    api("sendMessage", chat_id=chat, text=f"{ask['text']}  ({ask['step']}/{ask['of']})",
+        reply_markup=json.dumps({"inline_keyboard": [buttons]}))
+
+
+def on_callback(cb, owner):
+    """A pressed button: owner only, edit the question to the answer, send the next one."""
+    msg = cb.get("message") or {}
+    chat = str(msg.get("chat", {}).get("id", ""))
+    try:
+        api("answerCallbackQuery", callback_query_id=cb["id"])
+    except Exception:
+        pass
+    data = cb.get("data") or ""
+    if chat != owner or not data.startswith("ask:"):
+        return
+    try:
+        _, aid, value = data.split(":", 2)
+    except ValueError:
+        return
+    label = value
+    for row in (msg.get("reply_markup", {}).get("inline_keyboard") or []):
+        for b in row:
+            if b.get("callback_data") == data:
+                label = b.get("text", value)
+    question = (msg.get("text") or "").rsplit("  (", 1)[0]
+    try:
+        api("editMessageText", chat_id=chat, message_id=msg["message_id"], text=f"{question}  -> {label}")
+    except Exception:
+        pass
+    res = butler_choose(aid, value)
+    try:
+        if res.get("ask"):
+            ask_message(chat, res["ask"])
+        else:
+            api("sendMessage", chat_id=chat, text=res.get("reply") or "Done.")
+    except Exception:
+        pass
 
 
 def status():
@@ -53,6 +121,7 @@ def status():
 
 
 def handle(text):
+    """Returns reply text, or the butler dict with an "ask" question."""
     t = text.strip()
     cmd = t.split()[0].lower() if t else ""
     if cmd in ("/start", "/help"):
@@ -75,6 +144,9 @@ def main():
             continue
         for u in updates:
             offset = u["update_id"] + 1
+            if u.get("callback_query"):
+                on_callback(u["callback_query"], owner)
+                continue
             msg = u.get("message") or {}
             chat = str(msg.get("chat", {}).get("id", ""))
             text = msg.get("text")
@@ -97,7 +169,11 @@ def main():
             except Exception as e:
                 reply = f"Error: {e}"
             try:
-                api("sendMessage", chat_id=chat, text=reply)
+                if isinstance(reply, dict):  # the butler asks for settings: reply text, then the first question
+                    api("sendMessage", chat_id=chat, text=reply.get("reply") or "Done.")
+                    ask_message(chat, reply["ask"])
+                else:
+                    api("sendMessage", chat_id=chat, text=reply)
             except Exception:
                 pass
 

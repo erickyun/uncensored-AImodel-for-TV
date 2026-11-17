@@ -111,6 +111,10 @@ Then restart the butler:
 sh ~/tv-butler/start.sh restart
 ```
 
+## Telegram replies take a minute or more
+
+Cause: a broken IPv6 route. On some networks the connection to `api.telegram.org` over IPv6 hangs for 40-80 s (measured: IPv4 15/15 requests under 0.7 s). The bot forces IPv4 for DNS at start, so update `tools/telegram_bot.py` and restart it. If replies are still slow, check that the box has working IPv4 internet.
+
 ## Still stuck
 
 Run the device report and the speed test, and attach the output and the last lines of `butler.log` to an issue:

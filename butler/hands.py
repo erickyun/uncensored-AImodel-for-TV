@@ -129,6 +129,41 @@ def first_card_focused():
         return False
 
 
+def yt_prepare(query):
+    """First half: open YouTube, search, erase the old text, type the query on screen (visible on camera)."""
+    yt_open()
+    key("KEYCODE_SEARCH")
+    time.sleep(1.5)
+    key(*["KEYCODE_DEL"] * 40)
+    type_text(query)
+    return f"typed '{query}'"
+
+
+def yt_more(text):
+    """Type more into the search box (e.g. a Telegram choice: ' russian dub 4k')."""
+    type_text(text)
+    return f"typed more '{text}'"
+
+
+def yt_play(query, t0=None):
+    """Second half: direct results link (focus on the first video), OK, check that it started."""
+    t0 = t0 or time.time()
+    q = urllib.parse.quote_plus(query)
+    url = f"https://www.youtube.com/results?search_query={q}"
+    sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+    time.sleep(5)
+    if yt_profile_picker():
+        sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+        time.sleep(5)
+    key("KEYCODE_DPAD_CENTER")
+    for _ in range(12):
+        time.sleep(1)
+        st, pos = playback()
+        if st == 3 and pos < 20000:
+            return f"youtube playing '{query}' in {time.time() - t0:.0f}s"
+    return f"youtube '{query}': not confirmed playing (state={playback()})"
+
+
 def youtube(query):
     """Open YouTube, type the query on screen, pick the first video, wait for playback."""
     t0 = time.time()

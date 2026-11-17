@@ -28,6 +28,8 @@ DEFAULTS = {
     "kids_bedtime": "21:00",
     "kids_limit_min": 60,
     "roast": "bank",                    # bank | model: who writes the line for commands
+    "voice": True,                      # speak aloud; "voice off" / "voice on" commands toggle it
+    "ask_settings": True,               # movie from Telegram: ask audio/quality/subtitles with buttons
     "tts_stream": "MUSIC",              # Android audio stream for speech (ALARM is usually far louder)
 }
 

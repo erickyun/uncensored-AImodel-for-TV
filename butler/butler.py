@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import brain
@@ -48,6 +49,8 @@ DEFAULT_STATE = {
     "bedtime_done": "",       # date when bedtime already fired
     "timer_at": 0,            # unix time when the sleep timer fires, 0 = none
     "reply_lang": CFG["reply_lang"],       # en: reply in English (the box has only an English voice), "" = owner's language
+    "voice": bool(CFG["voice"]),          # speak aloud ("voice off" / "voice on" commands)
+    "ask_settings": bool(CFG["ask_settings"]),  # movie from Telegram: ask audio/quality/subtitles with buttons
 }
 STATE = dict(DEFAULT_STATE)
 LOCK = threading.Lock()
@@ -154,8 +157,10 @@ def _speaker():
                 TTS_PROCS.pop(loc, None)
 
 
-def speak(text, lang):
+def speak(text, lang, force=False):
     show(text)
+    if not (STATE.get("voice", True) or force):
+        return  # voice switched off by the owner: banner only
     if HAS_TTS and text:
         loc = "ru-RU" if lang == "ru" else "en-US"
         said = translit(text) if loc == "en-US" else text  # banner in Russian, voice in Latin letters
@@ -466,11 +471,38 @@ def handle(text, chat=None):
     actions = list(r["actions"])
     via = "rule"
     reply = ""
+    ask = None
+    low = said.lower()
+    force_voice = bool(SAY_RX.match(low))  # "say X" always speaks, even when the voice is off
+    if VOICE_OFF.match(low) or VOICE_ON.match(low):  # voice on/off by the owner
+        on = bool(VOICE_ON.match(low))
+        with LOCK:
+            STATE["voice"] = on; save_state()
+        reply = "Voice on. Brace yourself." if on else "Fine. I'll keep quiet and only write."
+        speak(reply, lang, force=on)
+        res = {"reply": reply, "actions": [], "lang": lang, "via": "voice", "voice": on,
+               "persona": STATE["persona"], "kids": STATE["kids"], "ms": int((time.time() - t0) * 1000)}
+        log(event="say", said=said, **res)
+        return res
     pre = pre_route(said)
     if pre is None and r["chat"] and CMD_VERB.search(said.lower()):
         pre = ([], "I can't do that one yet. " + CAN)  # asked for an action we cannot do: do not lie
+    media = next((a for a in actions if a["cmd"] == "media"), None)
+    ask_ok = (pre is None and chat == "telegram" and STATE.get("ask_settings", True) and media is not None
+              and not STATE["kids"] and not re.search("[а-яё]", search_query(media.get("arg")).lower()) and online())
 
-    if pre is not None:
+    if ask_ok:  # "ask settings in Telegram": type the query, wait for the buttons, then play
+        aid = uuid.uuid4().hex[:8]
+        PENDING[aid] = {"said": said, "lang": lang, "query": search_query(media["arg"]), "step": 0,
+                        "answers": {}, "t": time.time(), "ready": threading.Event(), "done": False}
+        threading.Thread(target=ask_prepare, args=(aid,), daemon=True).start()
+        others = [a for a in actions if a is not media]
+        if others:
+            threading.Thread(target=run_chain, args=(others, lang, said), daemon=True).start()
+        reply = random.choice(TOO_GOOD).format(title=display_title(media["arg"]).title())
+        via = "ask"
+        ask = ask_payload(aid)
+    elif pre is not None:
         actions, reply = pre
         via = "pre-rule"
         if actions:
@@ -529,11 +561,117 @@ def handle(text, chat=None):
         threading.Thread(target=run_chain, args=(actions, lang, said), daemon=True).start()
 
     reply = reply[:1].upper() + reply[1:]
-    speak(reply, lang)
+    speak(reply, lang, force=force_voice)
     res = {"reply": reply, "actions": actions, "lang": lang, "via": via,
            "persona": STATE["persona"], "kids": STATE["kids"], "ms": int((time.time() - t0) * 1000)}
+    if ask:
+        res["ask"] = ask
     log(event="say", said=said, **res)
     return res
+
+
+# ---------- Telegram questions with buttons (movie + settings) ----------
+
+VOICE_OFF = re.compile(r"^\s*(молчи|замолчи|не говори|выключи голос|отключи голос|голос выкл\w*|без голоса|"
+                       r"voice off|stop talking|be quiet|shut up)\b")
+VOICE_ON = re.compile(r"^\s*(говори|включи голос|голос вкл\w*|разговаривай|voice on|talk to me|speak up)\b")
+SAY_RX = re.compile(r"^\s*(скажи|произнеси|повтори за мной|say|speak)\s")
+PENDING = {}
+ASK_STEPS = [
+    ("audio", "Audio track?", [("Original", "orig"), ("Russian dub", "ru")]),
+    ("quality", "Quality?", [("4K", "4k"), ("HD", "hd")]),
+    ("subs", "Subtitles?", [("On", "on"), ("Off", "off")]),
+]
+ASK_DEFAULTS = {"audio": "orig", "quality": "hd", "subs": "off"}
+RU_TITLES = {"dune": "дюна", "interstellar": "интерстеллар", "the matrix": "матрица", "harry potter": "гарри поттер", "shrek": "шрек"}
+TOO_GOOD = [
+    "{title}? Too good for you, honestly. Fine, pick your settings.",
+    "{title}. A film you don't deserve. Settings are in your Telegram.",
+    "{title}? You will fall asleep in twenty minutes. Choose the settings anyway.",
+    "Great film. Wasted on you. Tell me how you want it.",
+]
+
+
+def ask_payload(aid):
+    p = PENDING[aid]
+    key, q, opts = ASK_STEPS[p["step"]]
+    return {"id": aid, "text": q, "options": [[lbl, val] for lbl, val in opts],
+            "step": p["step"] + 1, "of": len(ASK_STEPS)}
+
+
+def ask_prepare(aid):
+    """While the owner chooses: open YouTube and type the title (visible on camera)."""
+    p = PENDING[aid]
+    with WORK:
+        t0 = time.time()
+        try:
+            res = hands.yt_prepare(p["query"])
+        except Exception as e:
+            res = f"error {e!r}"
+        log(event="action", said=p["said"], cmd="yt_prepare", arg=p["query"], res=res, ms=int((time.time() - t0) * 1000))
+    p["ready"].set()
+
+
+def ask_finish(aid):
+    """All buttons pressed: type the rest of the choice, start the video, subtitles."""
+    p = PENDING[aid]
+    p["ready"].wait(90)
+    a = p["answers"]
+    suffix = (" russian dub" if a.get("audio") == "ru" else "") + (" 4k" if a.get("quality") == "4k" else "")
+    play_q = p["query"] + suffix
+    if a.get("audio") == "ru":
+        # the Latin "russian dub" query still returns the English trailer (live test):
+        # search in Russian; the typed choice stays on screen
+        title_en = re.sub(r"\s+trailer$", "", p["query"])
+        play_q = f"{RU_TITLES.get(title_en.lower(), title_en)} трейлер на русском" + (" 4k" if a.get("quality") == "4k" else "")
+    with WORK:
+        t0 = time.time()
+        try:
+            if suffix:
+                hands.yt_more(suffix)
+                time.sleep(1.5)
+            res = hands.yt_play(play_q, t0)
+            if a.get("subs") == "on":
+                time.sleep(4)
+                hands.captions()
+                res += ", captions on"
+        except Exception as e:
+            res = f"error {e!r}"
+        log(event="action", said=p["said"], cmd="media", arg=play_q, res=res,
+            ms=int((time.time() - t0) * 1000))
+    speak(random.choice(["Playing. Try not to talk through it.", "There. Enjoy what you don't deserve.",
+                         "Started. I will be judging you from here."]), p["lang"])
+    PENDING.pop(aid, None)
+
+
+def choose(aid, value):
+    p = PENDING.get(aid)
+    if not p or p["done"]:
+        return {"reply": "That question expired. Ask me again.", "done": True}
+    key, q, opts = ASK_STEPS[p["step"]]
+    if value not in [v for _, v in opts]:
+        return {"reply": "Unknown option.", "done": True}
+    p["answers"][key] = value
+    p["step"] += 1
+    if p["step"] < len(ASK_STEPS):
+        return {"ask": ask_payload(aid)}
+    p["done"] = True
+    threading.Thread(target=ask_finish, args=(aid,), daemon=True).start()
+    names = {"orig": "original audio", "ru": "Russian dub", "4k": "4K", "hd": "HD", "on": "subtitles on", "off": "no subtitles"}
+    summary = ", ".join(names[p["answers"][k]] for k, _, _ in ASK_STEPS)
+    log(event="choose", id=aid, answers=p["answers"])
+    return {"reply": f"Got it: {summary}. Starting.", "done": True}
+
+
+def ask_timeouts():
+    """The owner did not answer within 2 minutes: defaults for the rest, then play."""
+    for aid, p in list(PENDING.items()):
+        if not p["done"] and time.time() - p["t"] > 120:
+            for k, _, _ in ASK_STEPS:
+                p["answers"].setdefault(k, ASK_DEFAULTS[k])
+            p["done"] = True
+            log(event="ask_timeout", id=aid)
+            threading.Thread(target=ask_finish, args=(aid,), daemon=True).start()
 
 
 # ---------- background rules: sleep timer, kids mode limit, bedtime ----------
@@ -543,6 +681,7 @@ def watchdog():
         time.sleep(5)
         try:
             now = time.time()
+            ask_timeouts()
             lang = STATE.get("reply_lang") or "ru"
             if STATE["timer_at"] and now >= STATE["timer_at"]:
                 with LOCK:
@@ -732,6 +871,12 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(413)
         raw = self.rfile.read(n).decode("utf-8", "replace") if n > 0 else ""
         chat = None
+        if urllib.parse.urlparse(self.path).path == "/choose":  # a pressed button from Telegram
+            try:
+                b = json.loads(raw)
+                return self._send(choose(str(b.get("id")), str(b.get("value"))))
+            except Exception as e:
+                return self._send({"reply": f"bad choice: {e!r}"}, code=400)
         try:
             body = json.loads(raw)
             text = body.get("text", "") if isinstance(body, dict) else raw

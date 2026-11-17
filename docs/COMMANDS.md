@@ -27,6 +27,8 @@ One rule: start a request with a verb (play, включи, поставь, на�
 | Help | что ты умеешь | what can you do |
 | Model | какая ты модель | which model are you |
 | Say something aloud | скажи ужин готов | say dinner is ready |
+| Voice off (banner only) | молчи | voice off, be quiet |
+| Voice on | говори | voice on, talk to me |
 | Character | будь вежливым, будь грубым | be polite, be rude |
 | Kids mode | детский режим включи, детский режим выключи | kids mode on, kids mode off |
 | Status | статус | status |
@@ -40,6 +42,16 @@ Notes:
 - "Good night" turns off the TV and applies the bedtime rule.
 - Kids mode blocks horror and stops playback after the limit (60 minutes by default).
 - Phrasings are flexible. The ones above are examples, not an exact grammar.
+
+## Movie settings in Telegram
+
+When you ask for a movie through the Telegram bot ("play Dune"), the butler first types the title on the TV and asks three questions with buttons. Skip them with `"ask_settings": false` in `config.json`. No answer for 2 minutes means the defaults (original audio, HD, no subtitles). The questions are not asked in kids mode, for Cyrillic titles, or when the box is offline.
+
+| Button | What it really does |
+| --- | --- |
+| Audio: Original / Russian dub | Original searches the title as typed. Russian dub searches in Russian ("<title> трейлер на русском"), because the Latin query "russian dub" still returned the English trailer in a live test. It picks a Russian upload; it does not switch the audio track of a video. |
+| Quality: 4K / HD | 4K adds `4k` to the search so a 4K upload is preferred. The YouTube app still chooses the actual stream. |
+| Subtitles: On / Off | On presses the remote's CC key a few seconds after the video starts. It works only if the video has captions (not verified on every box). |
 
 ## Characters
 
