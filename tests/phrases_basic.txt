@@ -1,0 +1,80 @@
+home|выйди в главное меню
+home|на главную
+home|главный экран
+home|go home
+back|назад
+back|вернись назад
+back|go back
+pause|пауза
+pause|останови
+pause|стоп
+pause|pause
+resume|продолжи
+resume|играй дальше
+resume|play
+resume|resume
+vol_up|громче
+vol_up|сделай громче
+vol_up|прибавь звук
+vol_up|turn it up
+vol_up|louder
+vol_down|тише
+vol_down|убавь звук
+vol_down|сделай потише
+vol_down|turn it down
+mute|выключи звук
+mute|без звука
+mute|mute
+unmute|включи звук
+unmute|верни звук
+unmute|unmute
+skip_fwd|перемотай вперёд
+skip_fwd|вперёд на 10 секунд
+skip_fwd|fast forward
+skip_back|перемотай назад
+skip_back|rewind
+next|следующее видео
+next|следующий
+next|next video
+prev|предыдущее видео
+prev|previous
+tv_off|выключи телевизор
+tv_off|выключи телек
+tv_off|turn off the tv
+tv_off|спокойной ночи
+tv_on|включи телевизор
+tv_on|turn on the tv
+timer|выключи через час
+timer|таймер на 30 минут
+timer|sleep in 20 minutes
+timer_cancel|отмени таймер
+timer_cancel|cancel the timer
+media|включи Дюну
+media|найди на ютубе котиков
+media|поставь музыку
+media|play lofi
+media|включи трейлер аватара
+open_app|открой ютуб
+open_app|открой браузер
+open_app|запусти megogo
+open_app|open twitch
+open_app|открой каналы
+status|что сейчас играет
+status|статус
+saver|заставка
+CHAT_CAN|что ты умеешь
+CHAT_CAN|what can you do
+CHAT_TIME|который час
+CHAT_TIMER|сколько осталось до выключения
+set_volume|громкость 10
+set_volume|громкость на 50%
+set_volume|на полную
+set_volume|volume to 5
+channel_up|следующий канал
+channel_down|предыдущий канал
+channel|включи 5 канал
+channel|канал 12
+captions|включи субтитры
+captions|turn on subtitles
+open_app|открой настройки
+vol_up|громче на 5

@@ -1,0 +1,17 @@
+# runtime, per box
+config.json
+device.json
+state.json
+butler.log
+logs/
+run/
+models/
+llama.cpp/
+# python
+__pycache__/
+*.pyc
+# training outputs
+training/data/
+training/out/
+*.gguf
+*.safetensors

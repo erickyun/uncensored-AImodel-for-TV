@@ -1,0 +1,92 @@
+# Commands
+
+You can type these in Telegram, say them to Siri through the Shortcut, or send them over HTTP. English and Russian both work. In tests 80 of 80 phrasings were understood.
+
+One rule: start a request with a verb (play, включи, поставь, найди). A bare title like "Dune" goes to chat, not to YouTube.
+
+## Command list
+
+| What | Russian example | English example |
+| --- | --- | --- |
+| Play on YouTube by title | включи Дюну, поставь лоуфай | play Dune, play lofi |
+| Chain commands | включи Дюну и выключи через 2 часа | play Dune and turn off in 2 hours |
+| Open a link | открой https://youtu.be/... | open https://youtu.be/... |
+| Open an app | открой Netflix, запусти Megogo | open Netflix, launch Twitch |
+| Home / main menu (apps screen) | домой, главное меню | home, main menu |
+| Back | назад | back |
+| Pause, resume, stop | пауза, продолжи, стоп | pause, resume, stop |
+| Next, previous | следующее, предыдущее | next, previous |
+| Skip ahead, rewind | перемотай вперёд, перемотай назад | skip ahead, rewind |
+| Volume | громче, тише, громкость 10, громкость 50%, максимум, минимум | louder, quieter, volume 10, volume 50%, max, min |
+| Mute | без звука, верни звук | mute, unmute |
+| Channels | следующий канал, предыдущий канал, канал 5 | next channel, previous channel, channel 5 |
+| Subtitles | субтитры | subtitles |
+| Sleep timer | выключи через 30 минут, сколько осталось, отмени таймер | sleep in 30 minutes, how long left, cancel timer |
+| TV off, on | выключи телевизор, включи телевизор, спокойной ночи | turn off the TV, turn on the TV, good night |
+| Time | сколько времени | what time is it |
+| Help | что ты умеешь | what can you do |
+| Model | какая ты модель | which model are you |
+| Say something aloud | скажи ужин готов | say dinner is ready |
+| Character | будь вежливым, будь грубым | be polite, be rude |
+| Kids mode | детский режим включи, детский режим выключи | kids mode on, kids mode off |
+| Status | статус | status |
+| Screensaver | заставка | screensaver |
+| USB flash drive | включи Дюну с флешки | play Dune from the flash drive |
+
+Notes:
+
+- "Home" opens the apps screen of the box. On boxes with an operator launcher the butler navigates to its Apps tab.
+- YouTube links open in the YouTube app. Other links open in the TV Bro browser.
+- "Good night" turns off the TV and applies the bedtime rule.
+- Kids mode blocks horror and stops playback after the limit (60 minutes by default).
+- Phrasings are flexible. The ones above are examples, not an exact grammar.
+
+## Characters
+
+The default is a sarcastic, slightly rude butler. Say "be polite" to calm it down and "be rude" to bring it back. The roasts that come with commands come from a pre-written line bank. Free questions go to the model.
+
+You can also switch over HTTP, see below.
+
+## HTTP API
+
+Port 8099. It only accepts connections from your home network (192.168.*, 10.*, 127.*).
+
+| Request | What it does |
+| --- | --- |
+| `GET /say?q=...` | Send a command or a question. |
+| `POST /say` with `{"text": "..."}` | Same, as JSON. |
+| `GET /ping` | Is it alive. |
+| `GET /state` | Current state (persona, kids mode, timers). |
+| `GET /warm` | Pre-fills the model cache so the first reply is not slow. |
+| `GET /set?persona=rude\|polite&kids=1\|0&bedtime=23:30&reply_lang=en\|ru` | Change settings. |
+| `GET /lib/lib.html` | Offline media library for videos on a USB flash drive. |
+
+Example:
+
+```bash
+curl -X POST http://192.168.1.50:8099/say -H "Content-Type: application/json" -d '{"text": "play lofi"}'
+```
+
+Reply:
+
+```json
+{"reply": "Louder. Your neighbours will adore you.", "actions": [{"cmd": "vol_up", "arg": 3}], "lang": "en", "via": "rule+bank", "persona": "rude", "kids": false, "ms": 1}
+```
+
+`reply` is the text, `actions` is what the box did, `via` says whether a rule or the model answered, `ms` is the time taken.
+
+Change settings:
+
+```bash
+curl "http://192.168.1.50:8099/set?persona=polite&kids=1&bedtime=23:30&reply_lang=en"
+```
+
+To find the box IP:
+
+```bash
+python ~/tv-butler/tools/detect.py
+```
+
+## USB flash drive
+
+Put videos on a USB flash drive, plug it in, then say "play Dune from the flash drive" or open `http://<box-ip>:8099/lib/lib.html` in a browser. Termux needs storage permission first, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

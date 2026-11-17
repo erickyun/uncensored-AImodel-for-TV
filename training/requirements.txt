@@ -1,0 +1,13 @@
+# Fine-tuning dependencies (needs an NVIDIA GPU; NOT needed on the TV box).
+# Versions checked on PyPI on 2026-11-17: transformers 5.23.0, peft 0.21.3, trl 1.18.1.
+# Qwen3.5 (qwen3_5) needs transformers >= 5 (Unsloth docs: "Older versions will not work").
+torch
+transformers>=5.0
+peft>=0.17
+trl>=0.24
+datasets
+accelerate
+sentencepiece
+# Optional, not verified: faster Qwen3.5 linear-attention kernels. Without them transformers uses a slower fallback.
+# flash-linear-attention
+# causal-conv1d
