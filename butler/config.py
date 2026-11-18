@@ -30,6 +30,8 @@ DEFAULTS = {
     "roast": "bank",                    # bank | model: who writes the line for commands
     "voice": True,                      # speak aloud; "voice off" / "voice on" commands toggle it
     "ask_settings": True,               # movie from Telegram: ask audio/quality/subtitles with buttons
+    "trace": True,                      # write every adb command / parse / LLM call to ROOT/logs/trace.log
+    "panel": {"x": 1344, "y": 0, "w": 576, "h": 1080},  # on-screen terminal strip (Termux:Float), screen pixels
     "tts_stream": "MUSIC",              # Android audio stream for speech (ALARM is usually far louder)
 }
 

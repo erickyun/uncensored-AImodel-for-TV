@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PERSONA = os.path.join(HERE, "..", "butler", "persona.json")
+DEFAULT_SCRIPT = os.path.join(HERE, "..", "butler", "script.json")
 
 CYR = re.compile("[а-яё]")
 LAT = re.compile("[a-z]")
@@ -140,13 +141,13 @@ def user_content(text, action, lang_label=None):
     return f"{text}\n[done: {action or 'none, chat'}] [reply in {lang_label or lang_name(text)}]"
 
 
-def reply_ok(reply, lang_label):
+def reply_ok(reply, lang_label, max_words=18):
     """Same sanity rule as ask_llm: right language, <= 18 words, one line, not empty."""
     reply = reply.strip()
     if not reply or "\n" in reply:
         return False
     ru = len(CYR.findall(reply.lower())) > len(LAT.findall(reply.lower()))
-    return ru == (lang_label == "Russian") and len(reply.split()) <= 18
+    return ru == (lang_label == "Russian") and len(reply.split()) <= max_words
 
 
 def clean_reply(s):
@@ -175,7 +176,10 @@ class Builder:
         if not text:
             return self.drop("empty owner text")
         ll = lang_label or lang_name(text)
-        if not reply_ok(reply, ll):
+        max_words = 18
+        if source == "script":  # hand-written lines: keep the long jokes, and they answer in their own language
+            ll, max_words = lang_name(reply), 40
+        if not reply_ok(reply, ll, max_words):
             return self.drop(f"bad reply ({source})")
         msgs = [{"role": "system", "content": self.system}] + self.prefix + [
             {"role": "user", "content": user_content(text, action, ll)},
@@ -234,6 +238,82 @@ def from_persona(b, persona, langs, expand, fewshot_in_context, rng):
                     title = ru_t if lang == "ru" else en_t
                     text = rng.choice(YT_PHRASES[lang]).format(title=title)
                     b.add("movies", text, f"YouTube: {en_t}", line.replace("{title}", en_t))
+
+
+def _as_list(v):
+    if v is None:
+        return []
+    return [str(x) for x in v] if isinstance(v, (list, tuple)) else [str(v)]
+
+
+def script_pairs(data):
+    """Yield (said, action, reply) from butler/script.json.
+
+    The real file has "triggers": [{"match": [...], "lines": [...], "action": "tv_off"}]. Other shapes also work:
+      {"who are you": "line"}                          phrase -> line
+      {"who are you": {"reply": "line", "action": "tv_off"}}
+      {"lines": [{"phrases": [...], "replies": [...], "action": "..."}]}   (a list at any key)
+    Keys read per entry: phrases|phrase|say|match|triggers|said, replies|reply|line|lines|text, action.
+    Entries that cannot be read are skipped."""
+    def entry(phrases, spec):
+        if isinstance(spec, dict):
+            reps = []
+            for k in ("replies", "reply", "line", "lines", "text"):
+                reps += _as_list(spec.get(k))
+            act = spec.get("action") or ""
+            if isinstance(act, dict):
+                act = act.get("cmd") or ""
+            act = {"tv_off": "TV off", "tv_on": "TV on"}.get(str(act), str(act))
+        else:
+            reps, act = _as_list(spec), ""
+        for ph in phrases:
+            for r in reps:
+                yield ph, act, r
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                if isinstance(item, dict):
+                    phr = []
+                    for k in ("phrases", "phrase", "say", "match", "triggers", "said"):
+                        phr += _as_list(item.get(k))
+                    if phr:
+                        yield from entry(phr, item)
+                    else:
+                        yield from walk(item)
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if isinstance(v, str) or (isinstance(v, list) and v and all(isinstance(x, str) for x in v)):
+                    yield from entry([k], v)
+                elif isinstance(v, dict) and any(x in v for x in ("reply", "replies", "line", "lines", "text")):
+                    yield from entry([k], v)
+                else:
+                    yield from walk(v)
+
+    if isinstance(data, dict):  # keep only the "triggers" list of the real script.json (movie roasts, timer and start lines are not phrase pairs)
+        data = data["triggers"] if "triggers" in data else {k: v for k, v in data.items() if not k.startswith("_")}
+    yield from walk(data)
+
+
+def from_script(b, path, langs):
+    """Add the pre-written lines of butler/script.json as training pairs."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        print(f"[script] {path} not found, skipped.", file=sys.stderr)
+        return 0
+    except ValueError as e:
+        print(f"[script] {path} is not valid JSON, skipped: {e}", file=sys.stderr)
+        return 0
+    n = 0
+    for said, action, reply in script_pairs(data):
+        ll = lang_name(said)
+        if ("ru" if ll == "Russian" else "en") not in langs:
+            continue
+        b.add("script", said, action, reply)
+        n += 1
+    return n
 
 
 def from_log(b, path, take_all, langs):
@@ -308,7 +388,10 @@ def main():
     ap.add_argument("--val", type=float, default=0.1, help="validation share, 0 = none (default 0.1)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--csv", help="hand-written examples: columns said, action, reply")
-    ap.add_argument("--log", help="butler.log copied from the box (JSON lines)")
+    ap.add_argument("--log", "--from-log", dest="log", help="butler.log copied from the box (JSON lines)")
+    ap.add_argument("--include-script", action=argparse.BooleanOptionalAction, default=True,
+                    help="add the lines of butler/script.json as training pairs (default on; --no-include-script to skip)")
+    ap.add_argument("--script-file", default=DEFAULT_SCRIPT, help="path to script.json")
     ap.add_argument("--log-all", action="store_true",
                     help="with --log: also take every model-written reply, not only lines marked \"good\": true")
     ap.add_argument("--no-persona-bank", action="store_true",
@@ -332,6 +415,8 @@ def main():
     elif nfs == 0:
         for f in persona["fewshot"]:
             b.add("fewshot", f["user"], f["action"], f["reply"])
+    if a.include_script:
+        from_script(b, a.script_file, langs)
     n_csv = from_csv(b, a.csv, langs) if a.csv else 0
     n_log = from_log(b, a.log, a.log_all, langs) if a.log else 0
 

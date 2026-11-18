@@ -118,12 +118,14 @@ class AskFlowTests(unittest.TestCase):
         butler.PENDING[aid]["ready"].wait(2)
         butler.PENDING.pop(aid, None)
 
-    def test_timeout_uses_defaults(self):
+    def test_timeout_expires_without_playing(self):
         aid = butler.handle("включи Дюну", chat="telegram")["ask"]["id"]
+        butler.PENDING[aid]["ready"].wait(2)
         butler.PENDING[aid]["t"] -= 200
         butler.ask_timeouts()
-        self.assertTrue(wait_done(aid, self.calls, 2), self.calls)
-        self.assertEqual(self.calls[-1], ("play", "dune trailer"))
+        self.assertNotIn(aid, butler.PENDING)
+        self.assertEqual([c for c in self.calls if c[0] != "prepare"], [])  # nothing played
+        self.assertIn("expired", butler.choose(aid, "orig")["reply"])
 
     def test_no_ask_outside_telegram(self):
         r = butler.handle("включи Дюну")

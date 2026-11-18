@@ -6,6 +6,8 @@
     python ~/tv-butler/tools/run.py restart
     python ~/tv-butler/tools/run.py status
     python ~/tv-butler/tools/run.py warm       # fill the model's prompt cache (first answer is fast after this)
+    python ~/tv-butler/tools/run.py doctor     # health check with a one-line fix for each problem
+    python ~/tv-butler/tools/run.py term       # live log (same as the on-screen panel)
 start.sh calls this. Safe to run many times: running parts are left alone.
 """
 import json
@@ -139,9 +141,21 @@ def status():
     print(f"telegram bot : {'running' if alive('telegram') else 'off' if not os.path.exists(TOKEN) else 'stopped'}")
     print(f"model        : {os.path.basename(CFG['model_path'])}")
     print(f"logs         : {LOGS}/  and  {os.path.join(ROOT, 'butler.log')}")
+    print(f"trace log    : {os.path.join(LOGS, 'trace.log')}")
+    p = CFG.get("panel")
+    if p:
+        print(f"panel        : x={p.get('x')} y={p.get('y')} {p.get('w')}x{p.get('h')} (Termux:Float)")
+
+
+def doctor():
+    sys.exit(subprocess.call([PY, os.path.join(HERE, "doctor.py")]))
+
+
+def term():
+    sys.exit(subprocess.call([PY, os.path.join(HERE, "tv_term.py")] + sys.argv[2:]))
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "start"
-    {"start": start, "stop": stop, "status": status, "warm": warm,
+    {"start": start, "stop": stop, "status": status, "warm": warm, "doctor": doctor, "term": term,
      "restart": lambda: (stop(), time.sleep(1), start())}.get(cmd, lambda: sys.exit(__doc__))()

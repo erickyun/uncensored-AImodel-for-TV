@@ -1,15 +1,18 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # TV Butler installer. Run inside Termux on the Android TV box:
-#   pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
+#   curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
 # Options: --yes (no questions, take defaults)  --skip-build  --skip-model  --skip-pkg  --no-telegram
+#          --no-plugins (do not install Termux:API/Boot/Float)  --no-panel (no on-screen terminal)
+#          --build-from-source (do not use the prebuilt llama.cpp)
 # Safe to run again: finished steps are skipped or refreshed.
 set -uo pipefail
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
-YES=0; SKIP_BUILD=0; SKIP_MODEL=0; SKIP_PKG=0; TELEGRAM=ask
+YES=0; SKIP_BUILD=0; SKIP_MODEL=0; SKIP_PKG=0; TELEGRAM=ask; PLUGINS=1; PANEL=ask; FROM_SOURCE=0
 for a in "$@"; do
   case "$a" in
     --yes|-y) YES=1 ;; --skip-build) SKIP_BUILD=1 ;; --skip-model) SKIP_MODEL=1 ;;
     --skip-pkg) SKIP_PKG=1 ;; --no-telegram) TELEGRAM=no ;;
+    --no-plugins) PLUGINS=0 ;; --no-panel) PANEL=no ;; --build-from-source) FROM_SOURCE=1 ;;
     *) echo "unknown option $a"; exit 2 ;;
   esac
 done
@@ -26,15 +29,15 @@ yesno() { # yesno "question" default(y|n)
 mkdir -p "$ROOT/models" "$ROOT/logs" "$ROOT/run"
 cd "$ROOT"
 
-say "1/8 Packages (python, cmake, clang, adb, termux-api)"
+say "1/9 Packages (python, cmake, clang, adb, termux-api)"
 if [ "$SKIP_PKG" = 0 ]; then
   yes | pkg update -y >"$ROOT/logs/pkg.log" 2>&1 || true
-  pkg install -y python git cmake clang make curl android-tools termux-api termux-tools >>"$ROOT/logs/pkg.log" 2>&1 \
+  pkg install -y python git cmake clang make curl android-tools termux-api termux-tools openssl libc++ >>"$ROOT/logs/pkg.log" 2>&1 \
     || die "pkg install failed, see $ROOT/logs/pkg.log"
 fi
 for c in python adb curl cmake clang; do command -v "$c" >/dev/null || die "$c is missing (pkg install failed?)"; done
 
-say "2/8 adb: the box learns to press its own buttons"
+say "2/9 adb: the box learns to press its own buttons"
 adb start-server >/dev/null 2>&1
 echo "If the TV asks \"Allow USB debugging?\", tick \"Always allow\" and press OK."
 OK=0
@@ -52,7 +55,7 @@ if [ "$OK" != 1 ]; then
   die "Fix adb, then run install.sh again."
 fi
 
-say "3/8 Your TV box"
+say "3/9 Your TV box"
 python "$ROOT/tools/detect.py" --json > "$ROOT/device.json" || die "detect.py failed"
 python - "$ROOT/device.json" <<'PY'
 import json, sys
@@ -65,7 +68,7 @@ python -c "import json,sys; d=json.load(open('$ROOT/device.json')); sys.exit(0 i
 python -c "import json,sys; d=json.load(open('$ROOT/device.json')); sys.exit(0 if d['youtube'] else 1)" \
   || warn "YouTube for Android TV is not installed: YouTube commands will not work."
 
-say "4/8 Settings for this box (config.json)"
+say "4/9 Settings for this box (config.json)"
 python - "$ROOT" <<'PY'
 import json, os, sys
 root = sys.argv[1]
@@ -83,7 +86,7 @@ config.save(cfg)
 print("  " + ", ".join(f"{k}={cfg[k]}" for k in ("adb_serial", "threads", "no_repack", "ctx", "channels_app")))
 PY
 
-say "5/8 Model from the 0xCodila catalog (0xcodila.com/uncensored-ai)"
+say "5/9 Model from the 0xCodila catalog (0xcodila.com/uncensored-ai)"
 if [ "$SKIP_MODEL" = 0 ]; then
   ARGS=(--device "$ROOT/device.json" --write-config)
   [ "$YES" = 1 ] && ARGS+=(--auto)
@@ -100,28 +103,55 @@ if [ "$SKIP_MODEL" = 0 ]; then
   fi
 fi
 
-say "6/8 llama.cpp, built for this CPU (30-60 min; the TV stays usable)"
+say "6/9 llama.cpp (prebuilt when available, otherwise built for this CPU: 30-60 min)"
 if [ "$SKIP_BUILD" = 0 ]; then
-  bash "$ROOT/tools/build_llama.sh" || die "Build failed (log above). Fix and run install.sh again."
+  BUILD_FROM_SOURCE="$FROM_SOURCE" bash "$ROOT/tools/build_llama.sh" || die "Build failed (log above). Fix and run install.sh again."
 fi
 
-say "7/8 Optional extras"
-TOK_FILE="$HOME/.config/tv-butler/telegram_token"
-if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; then
-  echo "Telegram bot: create one with @BotFather and paste its token (Enter = skip)."
-  read -r -s TOK; echo
-  if [ -n "${TOK:-}" ]; then
-    mkdir -p "$(dirname "$TOK_FILE")"; ( umask 077; printf '%s' "$TOK" > "$TOK_FILE" ); chmod 600 "$TOK_FILE"
-    echo "  saved. Send /start to your bot first: the first /start makes you its only owner."
-  fi
-fi
+say "7/9 Termux plugin apps (voice, autostart, on-screen terminal)"
 SERIAL="$(python -c "import json; print(json.load(open('$ROOT/config.json'))['adb_serial'])")"
+if [ "$PLUGINS" = 1 ]; then
+  PARGS=(); [ "$YES" = 1 ] && PARGS+=(--yes)
+  python "$ROOT/tools/plugins.py" "${PARGS[@]}" || warn "Some plugin apps were not installed (see above). The butler still works; rerun: python $ROOT/tools/plugins.py"
+else
+  echo "  skipped (--no-plugins)"
+fi
+
+say "8/9 Optional extras"
+TOK_FILE="$HOME/.config/tv-butler/telegram_token"
+save_token() { mkdir -p "$(dirname "$TOK_FILE")"; ( umask 077; printf '%s' "$1" > "$TOK_FILE" ); chmod 600 "$TOK_FILE"; }
+if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; then
+  echo "Telegram bot: create one with @BotFather (send it /newbot) and paste its token (Enter = skip)."
+  for try in 1 2 3; do
+    read -r -s TOK; echo
+    [ -n "${TOK:-}" ] || break
+    NAME="$(printf '%s\n' "$TOK" | python "$ROOT/tools/doctor.py" getme)"; RC=$?
+    if [ "$RC" = 0 ]; then
+      save_token "$TOK"
+      echo "  token works: your bot is $NAME. Saved."
+      echo "  Now open $NAME in Telegram and send /start. The FIRST person to send /start becomes the only owner;"
+      echo "  everyone else is ignored. So do it yourself before sharing the bot name."
+      break
+    elif [ "$RC" = 2 ]; then echo "  Telegram says this token is wrong. Paste it again (Enter = skip):"
+    else
+      warn "Could not reach Telegram to check the token ($NAME)."
+      if yesno "Save it anyway?" n; then save_token "$TOK"; echo "  saved (not verified)."; fi
+      break
+    fi
+  done
+  unset TOK
+fi
 if yesno "Let the butler play videos from a USB flash drive (gives Termux read access to storage)?" n; then
   adb -s "$SERIAL" shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE \
     && echo "  granted (undo: adb shell pm revoke com.termux android.permission.READ_EXTERNAL_STORAGE)"
 fi
+if [ "$PANEL" != no ] && adb -s "$SERIAL" shell pm list packages com.termux.window 2>/dev/null | grep -q com.termux.window; then
+  if yesno "Show a live butler log on the right 30% of the TV screen (Termux:Float panel)?" y; then
+    python "$ROOT/tools/plugins.py" panel || warn "Panel setup did not finish (see above)."
+  fi
+fi
 
-say "8/8 Autostart and self-test"
+say "9/9 Autostart and self-test"
 mkdir -p "$HOME/.termux/boot"
 cat > "$HOME/.termux/boot/tv-butler.sh" <<EOF
 #!/data/data/com.termux/files/usr/bin/sh
@@ -132,7 +162,7 @@ sh "$ROOT/start.sh" start >> "$ROOT/logs/boot.log" 2>&1
 EOF
 chmod +x "$HOME/.termux/boot/tv-butler.sh"
 adb -s "$SERIAL" shell pm list packages com.termux.boot | grep -q com.termux.boot \
-  || warn "Termux:Boot is not installed: no autostart after a reboot. Install it from the same source as Termux and open it once."
+  || warn "Termux:Boot is not installed: no autostart after a reboot. Run: python $ROOT/tools/plugins.py --only boot, then open it once."
 
 sh "$ROOT/start.sh" restart
 PORT="$(python -c "import json; print(json.load(open('$ROOT/config.json')).get('port', 8099))")"
@@ -141,11 +171,15 @@ RES="$(curl -s -m 20 "http://127.0.0.1:$PORT/say?q=what%20time%20is%20it")"
 [ -n "$RES" ] && echo "  self-test: $RES" || warn "Butler did not answer the self-test. Check: sh $ROOT/start.sh status"
 IP="$(python -c "import json; print(json.load(open('$ROOT/device.json'))['ip'])")"
 
+say "Health check"
+python "$ROOT/tools/doctor.py" || warn "Some checks failed: read the fix lines above, then run: python $ROOT/tools/doctor.py"
+
 say "Done"
 cat <<EOF
   Try it from any phone or PC on your home Wi-Fi:
     http://$IP:$PORT/say?q=louder
   The model warms up in the background for 1-2 minutes after each start.
+  Health check:   python $ROOT/tools/doctor.py   (PASS/WARN/FAIL with a one-line fix for each)
   Speed test:     python $ROOT/tools/bench.py
   Control:        sh $ROOT/start.sh status | restart | stop
   Phone shortcut: docs/SHORTCUT.md    Commands: docs/COMMANDS.md    Train it: docs/TRAINING.md

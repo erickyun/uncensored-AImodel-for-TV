@@ -12,7 +12,8 @@ One rule: start a request with a verb (play, включи, поставь, на�
 | Chain commands | включи Дюну и выключи через 2 часа | play Dune and turn off in 2 hours |
 | Open a link | открой https://youtu.be/... | open https://youtu.be/... |
 | Open an app | открой Netflix, запусти Megogo | open Netflix, launch Twitch |
-| Home / main menu (apps screen) | домой, главное меню | home, main menu |
+| Home / main menu (apps screen) | домой, главное меню | home, main menu, open main screen, home screen, go home |
+| Close YouTube | закрой ютуб | close youtube, exit |
 | Back | назад | back |
 | Pause, resume, stop | пауза, продолжи, стоп | pause, resume, stop |
 | Next, previous | следующее, предыдущее | next, previous |
@@ -27,8 +28,9 @@ One rule: start a request with a verb (play, включи, поставь, на�
 | Help | что ты умеешь | what can you do |
 | Model | какая ты модель | which model are you |
 | Say something aloud | скажи ужин готов | say dinner is ready |
-| Voice off (banner only) | молчи | voice off, be quiet |
-| Voice on | говори | voice on, talk to me |
+| Voice off (banner only) | молчи | voice off, be quiet, mute yourself |
+| Voice on | говори | voice on, talk to me, turn on your voice, talk |
+| On-screen terminal | покажи терминал, скрой терминал | show terminal, hide terminal |
 | Character | будь вежливым, будь грубым | be polite, be rude |
 | Kids mode | детский режим включи, детский режим выключи | kids mode on, kids mode off |
 | Status | статус | status |
@@ -41,11 +43,28 @@ Notes:
 - YouTube links open in the YouTube app. Other links open in the TV Bro browser.
 - "Good night" turns off the TV and applies the bedtime rule.
 - Kids mode blocks horror and stops playback after the limit (60 minutes by default).
+- Dictation fillers are ignored: a leading "Okay," and the word "please" do not change the command.
 - Phrasings are flexible. The ones above are examples, not an exact grammar.
+
+## Scripted lines
+
+These phrases are matched exactly (case and punctuation ignored) and answered with pre-written lines from `butler/script.json`. They are not model output. The file is re-read on every request, so you can edit it without a restart.
+
+| Say | What happens |
+| --- | --- |
+| which model are you / what model are you / какая ты модель | Pre-written line about the model |
+| who are you / ты кто | Pre-written line (more than one, used in turn) |
+| roast me / прожарь меня | Pre-written roast |
+| are you smart / ты умный | Pre-written line |
+| thank you / thanks / спасибо | Pre-written line |
+| good night / спокойной ночи | Pre-written line and the TV turns off |
+| good morning / wake up / доброе утро | Pre-written line and the TV turns on |
+
+The Telegram movie flow also uses pre-written roasts, one set per movie title and a default set (`ask_roast`), plus `start_lines` and `timer_line`. How to edit: [TRAINING.md](TRAINING.md).
 
 ## Movie settings in Telegram
 
-When you ask for a movie through the Telegram bot ("play Dune"), the butler first types the title on the TV and asks three questions with buttons. Skip them with `"ask_settings": false` in `config.json`. No answer for 2 minutes means the defaults (original audio, HD, no subtitles). The questions are not asked in kids mode, for Cyrillic titles, or when the box is offline.
+When you ask for a movie through the Telegram bot ("play Dune"), the butler sends a roast, types the title in YouTube search on the TV, and asks three questions with buttons: Audio, then Quality, then Subtitles. After the last answer it plays the first real video; ads and Shorts are skipped. Skip them with `"ask_settings": false` in `config.json`. An unanswered question expires after 2 minutes and nothing auto-plays. The questions are not asked in kids mode, for Cyrillic titles, or when the box is offline.
 
 | Button | What it really does |
 | --- | --- |

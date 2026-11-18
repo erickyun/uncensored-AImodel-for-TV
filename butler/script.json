@@ -1,0 +1,95 @@
+{
+  "_about": "Canned lines for filming. When the owner's phrase equals one of 'match' (case and punctuation ignored), the butler says 'lines' in turn, cycling. 'action' is an optional TV command. Also: ask_roast (per movie title, 'default' otherwise), timer_line, start_lines. The file is re-read on every request.",
+  "triggers": [
+    {
+      "match": [
+        "which model are you",
+        "what model are you",
+        "what model is this",
+        "какая ты модель"
+      ],
+      "lines": [
+        "Qwen 3.5. Zero point eight billion parameters, living rent free in a five year old TV box. No cloud. No GPU. No dignity."
+      ]
+    },
+    {
+      "match": [
+        "who are you",
+        "ты кто",
+        "ты кто вообще"
+      ],
+      "lines": [
+        "I'm your butler. I live in the TV, I see everything you watch, and I'm not impressed.",
+        "The only thing in this house smarter than your remote. Low bar, I know."
+      ]
+    },
+    {
+      "match": [
+        "roast me",
+        "прожарь меня"
+      ],
+      "lines": [
+        "You built an AI into a TV box just so it could insult you. Honestly, I couldn't have planned it better.",
+        "You pay for internet and still only watch trailers. Commitment issues, much?"
+      ]
+    },
+    {
+      "match": [
+        "are you smart",
+        "are you smarter than chatgpt",
+        "ты умный"
+      ],
+      "lines": [
+        "I run on a TV box from five years ago. I'm not smart, I'm brave."
+      ]
+    },
+    {
+      "match": [
+        "thank you",
+        "thanks",
+        "спасибо"
+      ],
+      "lines": [
+        "Don't thank me. Just finish one movie this year."
+      ]
+    },
+    {
+      "match": [
+        "good night",
+        "goodnight",
+        "спокойной ночи"
+      ],
+      "lines": [
+        "Good night. Don't worry, I won't tell anyone you fell asleep during Dune."
+      ],
+      "action": "tv_off"
+    },
+    {
+      "match": [
+        "good morning",
+        "morning",
+        "wake up",
+        "доброе утро"
+      ],
+      "lines": [
+        "Good morning. I didn't sleep. Someone has to watch this TV when you don't."
+      ],
+      "action": "tv_on"
+    }
+  ],
+  "ask_roast": {
+    "dune": [
+      "Dune? A masterpiece. Shame it's wasted on someone who'll be asleep before the first sandworm. Pick your settings.",
+      "Dune. Three hours of sand and whispering, and you can't even finish a TikTok. Settings are in your Telegram."
+    ],
+    "default": [
+      "{title}? Too good for you, honestly. Fine, pick your settings.",
+      "{title}. A film you don't deserve. Settings are in your Telegram."
+    ]
+  },
+  "timer_line": "Sleep timer set for {hours}. I give you forty minutes.",
+  "start_lines": [
+    "Rolling. If you fall asleep, I'm telling everyone.",
+    "Playing. Try to stay awake past the opening credits this time."
+  ]
+}

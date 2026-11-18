@@ -191,8 +191,14 @@ def ask_llm(text, lang, action="", history=None):
     body = {"messages": msgs, "max_tokens": 32, "temperature": 0.7,
             "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(LLM, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    hands.trace(f"POST {LLM}", f"llm request: {len(msgs)} messages, max_tokens 32, temp 0.7",
+                *[f"  [{m['role']}] {m['content'][:110]}" for m in msgs])
     with urllib.request.urlopen(req, timeout=180) as r:
         out = json.load(r)
+    tm = out.get("timings", {})
+    hands.trace(f"llm prompt {tm.get('prompt_n')} tok @ {tm.get('prompt_per_second', 0):.1f} tok/s, "
+                f"gen {tm.get('predicted_n')} tok @ {tm.get('predicted_per_second', 0):.2f} tok/s",
+                "llm out: " + out["choices"][0]["message"]["content"][:200])
     line = out["choices"][0]["message"]["content"].strip().split("\n")[0].strip(" \"'«»")
     line = re.sub(r"[\U0001F000-\U0001FFFF☀-➿]", "", line).strip()
     ru = len(re.findall("[а-яё]", line.lower())) > len(re.findall("[a-z]", line.lower()))
@@ -227,15 +233,32 @@ def online():
 MOVIES = {"dune", "interstellar", "the matrix", "harry potter", "shrek"}
 
 
+def clean_title(t):
+    """English wrapper words around a title: 'put the trailer of movie mob land' -> ('mob land', True)."""
+    t = str(t or "").strip()
+    trailer = bool(re.search(r"\b(trailer|teaser)\b", t, flags=re.I))
+    t = re.sub(r"\b(on|in|from)\s+youtube\b", " ", t, flags=re.I)
+    t = re.sub(r"^\s*(please\s+)?(play|put on|put|show|open|find|start|watch|turn on)\s+(me\s+|us\s+)?", "", t, flags=re.I)
+    t = re.sub(r"^\s*(the\s+|a\s+)?(official\s+)?(trailer|teaser)\s+(of|for|to)\s+", "", t, flags=re.I)
+    t = re.sub(r"^\s*(the\s+|a\s+)?(movie|film|series|tv show|show|video)\s+", "", t, flags=re.I)
+    t = re.sub(r"\s+(official\s+)?(trailer|teaser)$", "", t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(), trailer
+
+
 def search_query(arg):
     q = str(arg or "").strip()
-    if q.lower() in MOVIES:  # YouTube has a trailer for the movie, play that
+    if not re.search("[а-яё]", q.lower()):
+        q, wants_trailer = clean_title(q)
+        if q.lower() in MOVIES:  # YouTube has a trailer for the movie, play that
+            return q.lower() + " trailer"
+        q = re.sub(r"^(the|some|a|an)\s+", "", q, flags=re.I)
+        return (q + " trailer") if wants_trailer and q else (q or str(arg))
+    if q.lower() in MOVIES:
         return q.lower() + " trailer"
     q = re.sub(r"^(the|some|a|an)\s+", "", q, flags=re.I)
-    if re.search("[а-яё]", q.lower()):
-        for pat, en in RU_QUERY:
-            if re.search(pat, q.lower()):
-                return en
+    for pat, en in RU_QUERY:  # bare generic request ("play music") -> what to search for
+        if re.search(pat, q.lower()):
+            return en
     q2 = FILLER.sub("", q).strip()  # "song <title>" -> "<title>"
     return q2 or q
 
@@ -243,7 +266,10 @@ def search_query(arg):
 def display_title(arg):
     """Title for the reply: in English, without "the/some" and "trailer"."""
     t = str(arg)
-    t = search_query(t) if re.search("[а-яё]", t.lower()) else re.sub(r"^(the|some|a|an)\s+", "", t, flags=re.I)
+    if re.search("[а-яё]", t.lower()):
+        t = search_query(t)
+    else:
+        t = re.sub(r"^(the|some|a|an)\s+", "", clean_title(t)[0], flags=re.I)
     return re.sub(r"\s+trailer$", "", t, flags=re.I).strip()
 
 
@@ -286,23 +312,38 @@ def do_action(cmd, arg, lang):
     fn = {"play_pause": hands.play_pause, "pause": hands.pause, "resume": hands.resume,
           "mute": hands.mute, "unmute": hands.unmute, "home": hands.home, "back": hands.back,
           "skip_fwd": hands.skip_fwd, "skip_back": hands.skip_back, "next": hands.next_track, "prev": hands.prev_track,
+          "panel_on": hands.panel_on, "panel_off": hands.panel_off,
           "channel_up": hands.channel_up, "channel_down": hands.channel_down, "captions": hands.captions, "tv_off": hands.tv_off,
           "tv_on": hands.tv_on, "input_hdmi": hands.input_hdmi, "saver": hands.saver,
           "status": hands.status}.get(cmd)
     return fn() if fn else f"unknown {cmd}"
 
 
-def run_chain(actions, lang, said):
+INSTANT = {"panel_on", "panel_off", "timer", "timer_cancel"}  # never wait for the WORK lock
+
+
+def _run_one(a, lang, said):
+    t0 = time.time()
+    try:
+        res = do_action(a["cmd"], a.get("arg"), lang)
+    except Exception as e:
+        res = f"error {e!r}"
+    log(event="action", said=said, cmd=a["cmd"], arg=a.get("arg"), res=res, ms=int((time.time() - t0) * 1000))
+
+
+def run_chain(actions, lang, said, keep=None):
+    if any(a["cmd"] not in INSTANT for a in actions):
+        cancel_pending(keep)  # a command that does something on the TV cancels old unanswered button questions
     # set the timer right away, without waiting for YouTube (takes ~25 s)
     actions = sorted(actions, key=lambda a: 0 if a["cmd"] in ("timer", "timer_cancel") else 1)
+    for a in [a for a in actions if a["cmd"] in INSTANT]:  # terminal and timer do not wait for YouTube typing
+        _run_one(a, lang, said)
+    rest = [a for a in actions if a["cmd"] not in INSTANT]
+    if not rest:
+        return
     with WORK:
-        for a in actions:
-            t0 = time.time()
-            try:
-                res = do_action(a["cmd"], a.get("arg"), lang)
-            except Exception as e:
-                res = f"error {e!r}"
-            log(event="action", said=said, cmd=a["cmd"], arg=a.get("arg"), res=res, ms=int((time.time() - t0) * 1000))
+        for a in rest:
+            _run_one(a, lang, said)
 
 
 # ---------- mode replies ----------
@@ -378,6 +419,14 @@ URL_RX = re.compile(r"https?://[^\s'\"]+|\b[a-z0-9-]+\.(?:ag|com|net|org|ru|ua|t
 CMD_VERB = re.compile(r"(^|\s)(открой|открыть|включи|запусти|зайди|поставь|найди|покажи|перейди|open|play|launch|start|go to|show)(\s|$)", re.I)
 MODEL_Q = re.compile(r"(как(ая|ой) ты модель|ты .*модел|qwen|what model|which model|what are you running|на ч[её]м ты работаешь)", re.I)
 NEG_YT = re.compile(r"^(не|not)\s+(в|на|on|in)?\s*(ютуб|youtube)", re.I)
+CLOSE_APP = re.compile(
+    r"^\s*(please\s+)?(close|exit|quit|leave|kill|get out of|turn off|stop)\s+(the\s+)?(youtub\w*|you\s*tube|netflix|app|application|this app|browser|megogo|spotify|twitch)\b"
+    r"|^\s*(please\s+)?(close|exit|quit)\s*(it|this|app)?\s*[.!]?\s*$"
+    r"|^\s*(закрой|закрыть|выйди из|выйти из|выключи|сверни|убери)\s+(ютуб\w*|ютьюб\w*|youtube|приложени\w*|нетфликс\w*|браузер\w*|это)", re.I)
+HOME_ANY = re.compile(
+    r"\b(main|home|start|apps?)\s*(screen|menu|page|list)\b|^\s*(please\s+)?(go\s+)?(back\s+)?(to\s+)?(the\s+)?home\s*[.!]?\s*$"
+    r"|\bgo\s+(back\s+)?home\b|\bback\s+to\s+(the\s+)?(home|main|menu|apps)\b|\ball\s+apps\b"
+    r"|главн\w*\s+(экран|меню|страниц)|на\s+главн|домашн\w*\s+экран|\bдомой\b|рабоч\w*\s+стол|список\s+приложени", re.I)
 COMPLAINT = re.compile(r"(ничего не сделал|нихуя не сделал|ни хрена не|не сделал|не работает|did nothing|didn'?t do|doesn'?t work)", re.I)
 BASIC = [  # common commands brain does not catch: (pattern, command, reply)
     (r"^(играй дальше|продолжай|продолжить|дальше смотрим|continue|keep playing|go on)\b", "resume", "Playing."),
@@ -438,6 +487,17 @@ def pre_route(said):
                  said, re.I | re.S)
     if m:  # "say X out loud": the TV says exactly X
         return [], m.group(2).strip(" \"'«»")
+    if re.search(r"(покажи|открой|включи|show|open)\s+(терминал|лог|консоль|terminal|log|console)", low):
+        return [{"cmd": "panel_on", "arg": None}], "Terminal on. Now everyone can see me working."
+    if re.search(r"(спрячь|скрой|убери|закрой|выключи|hide|close)\s+(терминал|лог|консоль|terminal|log|console)", low):
+        return [{"cmd": "panel_off", "arg": None}], "Terminal hidden."
+    if CLOSE_APP.search(low):  # "close youtube", "exit": leave the app and go to the apps screen
+        found = find_app(low)
+        name = next((w for w, p in KNOWN_APPS.items() if found and p == found[1] and re.match("[a-z]", w)), None)
+        return [{"cmd": "pause", "arg": None}, {"cmd": "home", "arg": None}], \
+            (f"{name.title().replace('Youtube', 'YouTube')} closed. " if name else "Closed. ") + "Back to your apps."
+    if HOME_ANY.search(low):  # "open main screen", "home screen"
+        return [{"cmd": "home", "arg": None}], "Home screen. Pick something before you get bored."
     if MODEL_Q.search(low):
         return [], "Qwen 3.5 with 0.8 billion parameters, uncensored build. I run right here in this TV box, no cloud."
     if NEG_YT.search(low):
@@ -462,10 +522,23 @@ def pre_route(said):
     return None
 
 
+FILLER_HEAD = re.compile(r"^\s*(((okay|ok|okey|alright|all right|um+|uh+|please|окей|ок|ну|ладно)\b[\s,.!:;-]*)"
+                         r"|((so|well|hey|now|and|yo|так|давай|хорошо)\s*[,.!:;-]+\s*))+", re.I)  # "Now you see me" stays intact
+FILLER_TAIL = re.compile(r"[\s,]+(please|then|now|okay|ok|пожалуйста)\s*[.!]*\s*$", re.I)
+
+
+def strip_filler(t):
+    """'Okay, good night' -> 'good night': dictation filler must not break commands."""
+    core = FILLER_TAIL.sub("", FILLER_HEAD.sub("", t)).strip()
+    return core or t.strip()
+
+
 def handle(text, chat=None):
     t0 = time.time()
-    said = text.strip()
+    said = strip_filler(text)
+    hands.trace(">> POST /say " + json.dumps({"text": said, "chat": chat}, ensure_ascii=False))
     r = brain.parse(said)
+    hands.trace("brain.parse ->", *json.dumps(r, ensure_ascii=False, indent=1).splitlines())
     lang = STATE.get("reply_lang") or r["lang"]
     r["lang"] = lang
     actions = list(r["actions"])
@@ -482,6 +555,19 @@ def handle(text, chat=None):
         speak(reply, lang, force=on)
         res = {"reply": reply, "actions": [], "lang": lang, "via": "voice", "voice": on,
                "persona": STATE["persona"], "kids": STATE["kids"], "ms": int((time.time() - t0) * 1000)}
+        hands.trace("<< " + json.dumps(res, ensure_ascii=False)[:400])
+        log(event="say", said=said, **res)
+        return res
+    scripted = script_line(said)  # canned lines (script.json), checked before the rules
+    if scripted:
+        line, act = scripted
+        acts = [{"cmd": act, "arg": None}] if act else []
+        if acts:
+            threading.Thread(target=run_chain, args=(acts, lang, said), daemon=True).start()
+        speak(line, lang)
+        res = {"reply": line, "actions": acts, "lang": lang, "via": "script",
+               "persona": STATE["persona"], "kids": STATE["kids"], "ms": int((time.time() - t0) * 1000)}
+        hands.trace("<< " + json.dumps(res, ensure_ascii=False)[:400])
         log(event="say", said=said, **res)
         return res
     pre = pre_route(said)
@@ -492,14 +578,21 @@ def handle(text, chat=None):
               and not STATE["kids"] and not re.search("[а-яё]", search_query(media.get("arg")).lower()) and online())
 
     if ask_ok:  # "ask settings in Telegram": type the query, wait for the buttons, then play
+        cancel_pending()  # a new movie: the old unanswered question expires
         aid = uuid.uuid4().hex[:8]
         PENDING[aid] = {"said": said, "lang": lang, "query": search_query(media["arg"]), "step": 0,
                         "answers": {}, "t": time.time(), "ready": threading.Event(), "done": False}
         threading.Thread(target=ask_prepare, args=(aid,), daemon=True).start()
         others = [a for a in actions if a is not media]
         if others:
-            threading.Thread(target=run_chain, args=(others, lang, said), daemon=True).start()
-        reply = random.choice(TOO_GOOD).format(title=display_title(media["arg"]).title())
+            threading.Thread(target=run_chain, args=(others, lang, said, aid), daemon=True).start()
+        title = display_title(media["arg"]).title()
+        reply = script_pick("ask_roast", title)
+        timer = next((a for a in others if a["cmd"] == "timer"), None)
+        if timer and SCRIPT.get("timer_line"):
+            m = int(timer["arg"])
+            hours = f"{m // 60} hours" if m % 60 == 0 and m >= 120 else ("one hour" if m == 60 else f"{m} minutes")
+            reply += " " + SCRIPT["timer_line"].format(hours=hours)
         via = "ask"
         ask = ask_payload(aid)
     elif pre is not None:
@@ -566,6 +659,7 @@ def handle(text, chat=None):
            "persona": STATE["persona"], "kids": STATE["kids"], "ms": int((time.time() - t0) * 1000)}
     if ask:
         res["ask"] = ask
+    hands.trace("<< " + json.dumps(res, ensure_ascii=False)[:400])
     log(event="say", said=said, **res)
     return res
 
@@ -573,8 +667,11 @@ def handle(text, chat=None):
 # ---------- Telegram questions with buttons (movie + settings) ----------
 
 VOICE_OFF = re.compile(r"^\s*(молчи|замолчи|не говори|выключи голос|отключи голос|голос выкл\w*|без голоса|"
-                       r"voice off|stop talking|be quiet|shut up)\b")
-VOICE_ON = re.compile(r"^\s*(говори|включи голос|голос вкл\w*|разговаривай|voice on|talk to me|speak up)\b")
+                       r"voice off|stop talking|be quiet|shut up|mute yourself|(turn|switch) off (your |the )?voice|"
+                       r"(turn|switch) (your |the )?voice off|disable (your |the )?voice)\b")
+VOICE_ON = re.compile(r"^\s*(говори|включи голос|голос вкл\w*|разговаривай|voice on|talk to me|speak up|unmute yourself|"
+                      r"(turn|switch) on (your |the )?voice|(turn|switch) (your |the )?voice (back )?on|enable (your |the )?voice|voice back)\b"
+                      r"|^\s*(talk|speak)\s*[.!]?\s*$")
 SAY_RX = re.compile(r"^\s*(скажи|произнеси|повтори за мной|say|speak)\s")
 PENDING = {}
 ASK_STEPS = [
@@ -639,9 +736,56 @@ def ask_finish(aid):
             res = f"error {e!r}"
         log(event="action", said=p["said"], cmd="media", arg=play_q, res=res,
             ms=int((time.time() - t0) * 1000))
-    speak(random.choice(["Playing. Try not to talk through it.", "There. Enjoy what you don't deserve.",
-                         "Started. I will be judging you from here."]), p["lang"])
+    speak(script_pick("start_lines") or random.choice(["Playing. Try not to talk through it.",
+                                                        "Started. I will be judging you from here."]), p["lang"])
     PENDING.pop(aid, None)
+
+
+# ---------- canned lines (script.json) ----------
+
+def load_script():
+    try:
+        with open(os.path.join(HERE, "script.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        log(event="script_error", err=repr(e))
+        return {}
+
+
+SCRIPT = load_script()
+SCRIPT_POS = {}  # key -> index of the next line (cycles: repeats get different lines, not random ones)
+
+
+def _norm_phrase(t):
+    return re.sub(r"[^\w\s]", "", t.lower()).strip()
+
+
+def _next(key, lines):
+    i = SCRIPT_POS.get(key, 0)
+    SCRIPT_POS[key] = i + 1
+    return lines[i % len(lines)]
+
+
+def script_line(said):
+    """Phrase from script.json -> (line, action or None). The file is re-read on every call, so edits apply at once."""
+    global SCRIPT
+    SCRIPT = load_script() or SCRIPT
+    n = _norm_phrase(said)
+    for i, t in enumerate(SCRIPT.get("triggers", [])):
+        if n in (_norm_phrase(m) for m in t.get("match", [])) and t.get("lines"):
+            return _next(f"t{i}", t["lines"]), t.get("action")
+    return None
+
+
+def script_pick(kind, title=""):
+    if kind == "ask_roast":
+        d = SCRIPT.get("ask_roast", {})
+        lines = d.get(title.lower()) or d.get("default") or TOO_GOOD
+        return _next(f"ask:{title.lower() if title.lower() in d else 'default'}", lines).format(title=title)
+    lines = SCRIPT.get(kind) or []
+    return _next(kind, lines) if lines else ""
 
 
 def choose(aid, value):
@@ -664,14 +808,22 @@ def choose(aid, value):
 
 
 def ask_timeouts():
-    """The owner did not answer within 2 minutes: defaults for the rest, then play."""
+    """The owner did not answer within 2 minutes: the question just expires, nothing starts by itself.
+    (Playing a default would pop up in the middle of some other command.)"""
     for aid, p in list(PENDING.items()):
         if not p["done"] and time.time() - p["t"] > 120:
-            for k, _, _ in ASK_STEPS:
-                p["answers"].setdefault(k, ASK_DEFAULTS[k])
             p["done"] = True
-            log(event="ask_timeout", id=aid)
-            threading.Thread(target=ask_finish, args=(aid,), daemon=True).start()
+            PENDING.pop(aid, None)
+            log(event="ask_expired", id=aid)
+
+
+def cancel_pending(keep=None):
+    """A new command from the owner cancels old unanswered questions: the old movie will not start later."""
+    for aid, p in list(PENDING.items()):
+        if aid != keep and not p["done"]:
+            p["done"] = True
+            PENDING.pop(aid, None)
+            log(event="ask_cancelled", id=aid)
 
 
 # ---------- background rules: sleep timer, kids mode limit, bedtime ----------
@@ -896,6 +1048,14 @@ if __name__ == "__main__":
     threading.Thread(target=watchdog, daemon=True).start()
     threading.Thread(target=_speaker, daemon=True).start()
     if HAS_TTS:
+        # a TTS process left over from an earlier run hangs around and silences the new one: clear it first
+        subprocess.run(["pkill", "-f", "termux-tts-speak"], capture_output=True)
+        subprocess.run(["pkill", "-f", "termux-api TextToSpeech"], capture_output=True)
+        try:  # pkill alone is not enough: the Termux:API voice service stays stuck until it is restarted
+            hands.sh("am force-stop com.termux.api")
+        except Exception:
+            pass
+        time.sleep(2)
         _tts_proc("en-US")  # connect the voice ahead of time so the first phrase does not wait ~8 s
     log(event="start", port=PORT, tts=HAS_TTS, toast=HAS_TOAST)
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

@@ -8,43 +8,62 @@ This guide assumes you own an Android TV box and have never used a terminal. Pla
 - 2 GB RAM or more, about 2.5 GB free storage.
 - A remote or a USB mouse. You will click a few prompts on the TV.
 - Internet on the box during install.
+- Termux from F-Droid or GitHub (see step 2).
 
-## Step 1. Turn on developer options
+## Step 1. Turn on developer options and ADB debugging
 
 On the box: Settings > Device Preferences > About. Tap "Build" 7 times. You will see "You are now a developer".
 
 Go back to Settings > Device Preferences > Developer options and turn on USB debugging. If your box has a "Network debugging" or "ADB debugging" switch, turn that on too.
 
-## Step 2. Install the apps
+Alternative: Wireless debugging. On Android 11 and newer you can turn on "Wireless debugging" in Developer options and pair with a pairing code (Termux: `adb pair HOST:PORT`, then enter the code). Use it only if USB debugging does not give you the "Allow USB debugging" prompt. The default way the butler talks to the box is `127.0.0.1:5555`.
 
-You need three apps: Termux, Termux:API and Termux:Boot. Install all three from F-Droid, or all three from GitHub releases. Do not mix sources. Apps from different sources are signed with different keys and will not work together.
+## Step 2. Install Termux
 
-- F-Droid: https://f-droid.org
-- GitHub releases: search for "termux-app", "termux-api" and "termux-boot" under github.com/termux
+Install Termux from F-Droid (https://f-droid.org) or from GitHub releases (github.com/termux/termux-app). Do not use Google Play: that version is old.
+
+The installer adds the plugin apps for you (Termux:API for voice, Termux:Boot for autostart, Termux:Float for the on-screen terminal) and picks the build that matches your Termux source. This is why Termux must come from F-Droid or GitHub, not a mix. Apps from different sources are signed with different keys and do not work together.
 
 You also need Google TTS (Google Text-to-Speech). Most boxes have it. Check in Settings > Apps.
 
-Open Termux:Boot once so Android registers it. Open Termux:API once too.
-
-## Step 3. Run the installer
+## Step 3. Run the one-line installer
 
 Open Termux and paste:
 
 ```bash
-pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
+curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
 ```
 
-It takes 30 to 60 minutes. It builds llama.cpp on the box, so the box will get warm and Termux will look busy. Leave it alone. Keep the screen on if the box sleeps and kills the build.
+Leave it alone while it works. Keep the screen on if the box sleeps and kills the install.
 
-During install the TV shows "Allow USB debugging from 127.0.0.1?". Tick "Always allow" and press OK. You may need the remote for this. The butler uses this to press buttons on the box itself.
+During install the TV shows "Allow USB debugging from 127.0.0.1?". Tick "Always allow" and press OK. You may need the remote. The butler uses this to press buttons on the box itself.
 
-The installer will:
+What the installer does, in order, and about how long:
 
-1. Read your device (32/64-bit, CPU, RAM, storage).
-2. Pick a model from the catalog of 189 free uncensored models at https://0xcodila.com/uncensored-ai/ and ask you to confirm it.
-3. Optionally ask for a Telegram bot token (see below). You can press Enter to skip.
-4. Set up autostart through Termux:Boot (`~/.termux/boot/tv-butler.sh`).
-5. Run a self-test.
+| Step | What | Time |
+| --- | --- | --- |
+| Packages | Installs python, git, cmake, adb, termux-api and friends with `pkg` | a few minutes |
+| Device check | Reads 32/64-bit, CPU, RAM, storage | seconds |
+| llama.cpp | Downloads a prebuilt build on 32-bit Android with an ARMv8 CPU (armv8l, the most common TV box). Otherwise builds from source | a minute, or 30 to 60 minutes when building |
+| Model | Picks a model that fits from the catalog of free uncensored models and downloads it (the default is 0.53 GB) | depends on your internet |
+| Plugins | Installs Termux:API, Termux:Boot, Termux:Float for your Termux source | a few minutes |
+| Overlay / panel | Lets the terminal window show over other apps and places it on the right 30% of the screen | about a minute, may ask you to confirm on the TV |
+| Telegram | Asks for a bot token (optional, press Enter to skip) | a minute |
+| Autostart and self-test | Sets up Termux:Boot and starts the butler | a minute |
+
+Options: `--yes` (no questions), `--skip-build`, `--skip-model`, `--skip-pkg`, `--no-telegram`, `--no-panel`, `--no-plugins`, `--build-from-source`. Pass them after `bash -s --`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash -s -- --yes --no-telegram
+```
+
+If Play Protect blocks a plugin install: Settings > Developer options > turn off "Verify apps over USB", run the installer again, then turn it back on.
+
+Prefer to do it by hand? This does the same thing from a clone:
+
+```bash
+pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
+```
 
 To see what the installer sees, or to pick a different model later:
 
@@ -56,8 +75,13 @@ python ~/tv-butler/tools/pick_model.py
 ## Step 4. Check that it works
 
 ```bash
+python ~/tv-butler/tools/doctor.py
+```
+
+Doctor checks adb, the model server, voice, plugins, autostart and Telegram, and prints a fix for each problem. For a quick manual check:
+
+```bash
 sh ~/tv-butler/start.sh status
-curl http://127.0.0.1:8099/ping
 curl -X POST http://127.0.0.1:8099/say -H "Content-Type: application/json" -d '{"text": "what time is it"}'
 ```
 
@@ -79,9 +103,17 @@ sh ~/tv-butler/start.sh restart
 
 3. Open your new bot in Telegram and send `/start`. The first person who does this becomes the owner. Nobody else can control the TV, so do it right away.
 
-Plain text goes to the butler. `/status` and `/ping` also work.
+Plain text goes to the butler. `/status` and `/ping` also work. When you ask for a movie, the bot asks audio, quality and subtitles with buttons. Unanswered questions expire after 2 minutes and never auto-play.
 
 Keep the token private. Anyone who has it can take over the bot.
+
+## iPhone Shortcut (Siri, Apple Watch)
+
+Works on your home Wi-Fi. Setup is in [SHORTCUT.md](SHORTCUT.md).
+
+## On-screen terminal
+
+The installer sets up a Termux:Float window on the right 30% of the TV that shows the butler's live log. Say "show terminal" or "hide terminal". If it takes the remote focus, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Start, stop, restart
 
@@ -116,10 +148,11 @@ Settings are in `~/tv-butler/config.json`. Edit it, then run `sh ~/tv-butler/sta
 | `channels_app` | The app used for channel up/down and "channel 5". |
 | `port` | HTTP port. Default 8099. |
 
-Logs are in `~/tv-butler/butler.log`:
+Events (one JSON line per request) are in `~/tv-butler/butler.log`. Process output (model server, bot, boot) is in `~/tv-butler/logs/`, and the live trace shown in the terminal panel is `logs/trace.log` (name not checked against the code when this was written, look in `logs/` if it is missing).
 
 ```bash
 tail -n 50 ~/tv-butler/butler.log
+ls ~/tv-butler/logs
 ```
 
 ## Speed test
@@ -133,6 +166,14 @@ python ~/tv-butler/tools/bench.py
 ```bash
 cd ~/tv-butler && git pull && sh start.sh restart
 ```
+
+## Uninstall
+
+```bash
+bash ~/tv-butler/uninstall.sh
+```
+
+It removes autostart, then asks if you want to delete the model and the llama.cpp build, and if you want to delete the Telegram token. To remove everything else, delete the folder: `rm -rf ~/tv-butler`. Stop the butler first with `sh ~/tv-butler/start.sh stop`. The Termux plugin apps stay installed; remove them in Android Settings > Apps if you want.
 
 ## Next
 

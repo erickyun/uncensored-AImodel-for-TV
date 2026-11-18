@@ -1,32 +1,82 @@
-# Teaching the butler your style (fine-tuning)
+# Make the butler yours
 
-You do not need to know machine learning. You write examples of how the butler should talk, run one script, and copy one file to the TV box.
+Three levels, from no work to some work. Start at level 1. Most people never need level 3.
 
-Status of this guide: the dataset script was run and tested. The training script and everything after it (convert, quantize, copy) could **not** be run in the environment where this was written (no GPU). Steps that rely on that are marked **[not verified]**. Time and memory numbers are **estimates**.
+Status of this guide: `make_dataset.py` and `use_model.py` were run and unit-tested. The training script, the Colab notebook and the GGUF convert and quantize steps could **not** be run where this was written (no GPU, no Colab). Steps that rely on that are marked **[not verified]**. Time and memory numbers are **estimates**.
 
-## 1. Why fine-tune
+## Level 1. Out of the box (no training)
 
-The stock 0.8B model is tiny. With only a system prompt and 8 few-shot examples it often writes weak, off-topic or broken lines, and Russian is the worst. In our own test, 8 of 15 test replies were valid (right language, one short line, on topic). Fine-tuning ("LoRA") shows the model a few hundred good lines in your exact format, so it copies the voice instead of guessing it.
+The butler already behaves like the butler without any fine-tuning. It is made of four parts you can read and edit:
 
-What it fixes: tone, coherence, staying short, answering in the requested language.
-What it does not fix: see "Honest limits" at the end.
+1. `butler/persona.json`: the system prompt, 8 few-shot examples and a bank of pre-written lines per situation (volume, pause, timer, YouTube, and so on), for the `rude` and `polite` characters.
+2. Rules in `butler/brain.py`: which phrase becomes which TV action. The model does not decide actions.
+3. `butler/script.json`: exact phrases mapped to pre-written lines. These are not model output.
+4. The few-shot turns in the prompt, which teach the model the format for free chat.
 
-## 2. What you need
+### Edit the scripted lines: `butler/script.json`
 
-- A PC with an NVIDIA GPU with 8+ GB VRAM (for example RTX 3060 12 GB), **or** a free Google Colab with a T4 GPU (see the Colab section below).
-- Python 3.10+ and about 10 GB of free disk.
-- The TV box (only for step 7). Training does not happen on the box.
-- llama.cpp (a recent build) for steps 5 and 6.
+The file is re-read on every request, so no restart is needed.
 
-## 3. Collect data (the part that matters most)
+```json
+{
+  "triggers": [
+    {
+      "match": ["who are you", "ты кто"],
+      "lines": ["I'm your butler. I live in the TV and I'm not impressed.",
+                "The only thing in this house smarter than your remote."],
+      "action": "tv_off"
+    }
+  ],
+  "ask_roast": {"dune": ["..."], "default": ["{title}? Fine, pick your settings."]},
+  "timer_line": "Sleep timer set for {hours}.",
+  "start_lines": ["Rolling."]
+}
+```
 
-Target: **300 to 1000 examples**. Quality beats quantity: 300 good lines beat 3000 sloppy ones.
+- `match`: phrases. The comparison ignores case and punctuation. The owner's whole phrase must equal one of them.
+- `lines`: what it says. With several lines they are used in turn.
+- `action`: optional TV command (`tv_off`, `tv_on` are used in the shipped file).
+- `ask_roast`: the roast sent when you ask for a movie in Telegram. One entry per movie name, `default` for the rest, `{title}` is replaced with the title.
+- `timer_line`, `start_lines`: the line for a sleep timer and for the start of a video.
 
-There are three sources, all combined by `training/make_dataset.py`:
+### Edit the character: `butler/persona.json`
 
-1. `butler/persona.json`: the built-in few-shot and bank lines. They are paired with made-up owner phrases ("louder", "включи Дюну"...). This gives roughly 280 examples for the rude persona, enough to try the pipeline, but they are repetitive.
-2. Your `butler.log` from the box (`~/tv-butler/butler.log`). Copy it to the PC (`adb pull` or `scp`). Open it, and in the lines whose reply you like, add `"good": true` (or fix the reply by adding `"fixed": "the better line"`). Only those lines are used. `--log-all` additionally takes every reply the model wrote itself (lines with `"via": "model ..."`), which is risky: the model's mistakes get copied back.
-3. `my_examples.csv`, written by hand, three columns:
+Change `system` (the instructions), `fewshot` (turns that show the model the format) or `bank` (lines for rule commands). Restart after editing: `sh ~/tv-butler/start.sh restart`. Keep replies to one short line. Keep it free of slurs, hate and sexual content.
+
+## Level 2. Collect your own chats
+
+Every request is logged as one JSON line in `~/tv-butler/butler.log` (events). The line holds what you said, what the butler replied and which actions ran. Use it to build your own examples.
+
+1. Copy the log to your PC (`adb pull` or `scp`).
+2. Open it. In lines whose reply you like, add `"good": true`. To correct a reply, add `"fixed": "the better line"`. Only those lines are used.
+3. Build the dataset:
+
+```
+python training/make_dataset.py --persona rude --lang both --from-log butler.log --csv my_examples.csv --out data/train.jsonl
+```
+
+This writes `data/train.jsonl` and `data/val.jsonl` (10 percent held back) and prints counts by source.
+
+Flags (from the script itself):
+
+| Flag | Meaning |
+| --- | --- |
+| `--persona rude\|polite` | Which character from `persona.json`. |
+| `--lang en\|ru\|both` | Languages to include. |
+| `--from-log FILE` (same as `--log`) | Log lines marked `good` or `fixed`. |
+| `--log-all` | With `--from-log`: also take every reply the model wrote itself. Risky: its mistakes get copied back. |
+| `--csv FILE` | Hand-written examples, columns `said,action,reply`. |
+| `--include-script` / `--no-include-script` | Add the lines of `butler/script.json` as training pairs. On by default. `--script-file` points at another file. |
+| `--no-persona-bank` | Use only your own data and the script lines. Good once you have 300+ examples. |
+| `--expand N` | Owner phrasings generated per bank line (default 3). |
+| `--fewshot N` | Few-shot turns put before each example. Default is all, which matches what the box sends. `0` is shorter and faster to train. |
+| `--val 0.1`, `--seed 42`, `--out PATH` | Validation share, random seed, output file. |
+
+Script lines longer than 18 words are dropped (the same sanity rule the box applies to model replies), and the count appears under "dropped".
+
+Target 300 to 1000 examples. Quality beats quantity.
+
+### `my_examples.csv`
 
 ```
 said,action,reply
@@ -35,191 +85,100 @@ play the matrix,YouTube: The Matrix,Again with the Matrix. Pick the blue pill an
 who made you,"none, chat question",Some guy with a soldering iron. Do not ask for a refund.
 ```
 
-- `said`: what the owner says, in his own words (both English and Russian; spoken-style, typos, short).
-- `action`: what the rules already did. Use short words like in `persona.json`: `volume up`, `paused`, `YouTube: Dune`, `sleep timer 30 min`, `TV off`, or `none, chat question` for plain chat. Leave empty = chat.
-- `reply`: ONE line, max 14 words, in the language of `said`. No emojis, no quotes.
+- `said`: what you say, in your own words, English and Russian, short, with typos.
+- `action`: what the rules already did: `volume up`, `paused`, `YouTube: Dune`, `sleep timer 30 min`, `TV off`, or `none, chat question`. Empty means chat.
+- `reply`: ONE line, up to 14 words, in the language of `said`. No emojis, no quotes.
 
-How to write good ones:
+Good lines have one idea, one concrete detail (title, hour, volume) and a sting. Vary the openings. Mix about 60% commands, 30% chat questions and 10% hard ones (insults, things it cannot do). Do not put private details (names, addresses, Wi-Fi passwords) in the data: the tuned model can repeat them.
 
-- One idea per line, a concrete detail (the title, the hour, the volume), then a sting. Not "Sure, I did it."
-- Vary the openings. If 100 lines start with "Oh great," the model will too.
-- Mix: about 60% commands (volume, pause, YouTube, timer), 30% chat questions, 10% weird or hard ones (the owner insults the butler, asks something it cannot do).
-- Write as many Russian lines as English if you use both. Russian is where the stock model fails most.
-- Keep it inside what the persona allows: no slurs, no hate, nothing sexual (see the system prompt in `persona.json`).
-- Read the lines aloud. If you would not say it in a room, delete it.
+## Level 3. Fine-tune with LoRA on a free Colab GPU
 
-Build the files:
+The easy path is the notebook [training/colab_train.ipynb](../training/colab_train.ipynb) **[not verified: written without running Colab]**.
 
-```
-python training/make_dataset.py --persona rude --lang both --csv my_examples.csv --log butler_good.log --out data/train.jsonl
-```
+1. Open https://colab.research.google.com, choose File > Upload notebook, and pick `training/colab_train.ipynb` (or open it from GitHub).
+2. Runtime > Change runtime type > T4 GPU.
+3. Run the cells in order. They clone this repo, install `training/requirements.txt`, build the dataset (or let you upload your own `train.jsonl`, `butler.log`, `my_examples.csv`), run `train_lora.py`, convert the merged model to GGUF with llama.cpp `convert_hf_to_gguf.py`, quantize to Q4_K_M, and download `butler-Q4_K_M.gguf`.
+4. The free session has time limits and may be reset. Download the file as soon as it exists.
 
-It prints the counts, writes `data/train.jsonl` and `data/val.jsonl` (10 percent held back to watch for overfitting). Useful options: `--persona polite`, `--lang en|ru|both`, `--val 0.1`, `--seed 42`, `--expand 3` (how many owner phrasings per bank line), `--no-persona-bank` (use only your own data once you have 300+), `--fewshot 0` (see the note below).
+Estimates **[not verified]**: about 15 to 40 minutes on a T4 for the 0.8B model with ~500 examples and the long prompt, 6 to 10 GB VRAM.
 
-Format note: every example is exactly what `ask_llm` in `butler/butler.py` sends: the system prompt, the persona's few-shot turns, then `"<text>\n[done: <action>] [reply in English|Russian]"`. By default all few-shot turns are included in each example, so the tuned model is trained on the same prompt it will see on the box. This makes each example about 600 tokens and training slower, but it is the safest match. `--fewshot 0` trains on the short form; it also works, but is [not verified] against the box's long prompt.
+### What the training does
 
-## 4. Train
+`training/train_lora.py` loads the base model in half precision (bf16 on RTX 30xx or newer, fp16 on a T4), adds a LoRA to the linear layers, trains only on the butler's reply (not on the prompt) and writes `out/<name>/adapter` and the merged fp16 model in `out/<name>/merged`. Every example is exactly what the box sends: the system prompt, the few-shot turns, then `"<text>\n[done: <action>] [reply in English|Russian]"`.
 
-Install (once):
+Check the first lines it prints: one training example with `[[COMPLETION]]` where the reply starts. The prompt must end with the assistant turn opened and an empty think block, and the completion must end with `<|im_end|>`.
+
+Qwen3.5 needs **transformers 5 or newer** (versions seen on PyPI on 2026-11-17: transformers 5.23.0, peft 0.21.3, trl 1.18.1). `training/requirements.txt` has the list.
+
+### On your own PC instead
+
+With an NVIDIA GPU of 8+ GB VRAM, Python 3.10+ and about 10 GB free disk:
 
 ```
 pip install torch --index-url https://download.pytorch.org/whl/cu124
 pip install -r training/requirements.txt
+python training/train_lora.py --base huihui-ai/Huihui-Qwen3.5-0.8B-abliterated --data data/train.jsonl --out out/butler --epochs 3
 ```
 
-Qwen3.5 needs **transformers 5 or newer**. Checked on PyPI on 2026-11-17: transformers 5.23.0, peft 0.21.3, trl 1.18.1 ([Unsloth Qwen3.5 guide](https://unsloth.ai/docs/models/qwen3.5/fine-tune): "Please use transformers v5 for Qwen3.5. Older versions will not work"). Pick the torch build that matches your CUDA from pytorch.org if `cu124` does not fit.
+Out of memory? Use `--batch 2 --grad-accum 8`, or `--max-len 768`, or build the dataset with `--fewshot 0`. If the validation loss rises while the train loss falls, it is overfitting: use `--epochs 2` or more data. Other Hugging Face causal LMs also work with `--base` (only the Qwen family was looked at in detail).
 
-Run:
-
-```
-python training/train_lora.py --base huihui-ai/Huihui-Qwen3.5-0.8B-abliterated --data data/train.jsonl --out out/butler-0.8b --epochs 3 --lr 2e-4 --rank 16 --max-len 1024
-```
-
-What it does: loads the model in half precision (bf16 on RTX 30xx or newer, fp16 on a T4), adds a LoRA to every linear layer of the language part, trains only on the butler's reply (not on the prompt), saves the adapter in `out/butler-0.8b/adapter` and then the merged fp16 model in `out/butler-0.8b/merged`.
-
-Check the first lines it prints: it shows one training example with `[[COMPLETION]]` where the reply starts. The prompt must end with the assistant turn opened and an empty think block (`<think>` + blank + `</think>`), and the completion must end with `<|im_end|>`. If not, stop and tell the repo owner.
-
-Time and memory (estimates, [not verified], for 0.8B, ~500 examples, 3 epochs, long prompt):
-
-| Hardware | Time | VRAM |
-|---|---|---|
-| Colab T4 16 GB | ~15 to 40 min (first step is slow while kernels build) | ~6 to 10 GB |
-| RTX 3060 12 GB | ~8 to 20 min | ~6 to 10 GB |
-
-Out of memory? Lower `--batch 2` and raise `--grad-accum 8`, or use `--max-len 768`, or `--fewshot 0` when building the dataset. For reference, Unsloth quotes ~3 GB VRAM for bf16 LoRA on 0.8B with its own kernels; plain transformers needs more.
-
-Watch the numbers: `loss` should fall during training and then flatten. If the validation loss starts rising while the train loss still falls, it is overfitting: use fewer epochs (`--epochs 2`) or more data.
-
-Other models: the same command works for other Hugging Face causal LMs (`--base Qwen/Qwen3-1.7B`, a Llama 3.2 3B, and so on). The script picks the LoRA layers automatically. Only the Qwen family was considered in detail here; Gemma and LFM2 are [not verified] (check their chat template and that llama.cpp can convert them).
-
-Optional faster path: Unsloth. Its docs list Qwen3.5 0.8B/2B/4B bf16 LoRA on free Colab with an official notebook (`Qwen3_5_(0_8B)_Vision.ipynb`, a vision notebook; our text-only use needs the text recipe from the same page). It also warns that 4-bit QLoRA is not recommended for Qwen3.5. We did not test Unsloth with our dataset; the default path in this repo is plain transformers + PEFT + TRL.
-
-## 5. Convert to GGUF [not verified end to end]
-
-The box runs GGUF files, not Hugging Face folders. Get llama.cpp (needs Python packages from its `requirements.txt`):
+Convert and quantize by hand **[not verified end to end]**:
 
 ```
 git clone --depth 1 https://github.com/ggml-org/llama.cpp
 pip install -r llama.cpp/requirements.txt
-python llama.cpp/convert_hf_to_gguf.py out/butler-0.8b/merged --outfile out/butler-0.8b-f16.gguf --outtype f16
+python llama.cpp/convert_hf_to_gguf.py out/butler/merged --outfile out/butler-f16.gguf --outtype f16
+llama-quantize out/butler-f16.gguf out/butler-Q4_K_M.gguf Q4_K_M
 ```
 
-Support check: llama.cpp's current `convert_hf_to_gguf.py` has a `Qwen3_5TextModel` class (architecture `qwen35`) registered for `Qwen3_5ForConditionalGeneration`, `Qwen3_5ForCausalLM` and `Qwen3_5TextModel` (looked at in `conversion/qwen.py` on 2026-11-17). The base model's `config.json` says `Qwen3_5ForConditionalGeneration` (with a vision tower). The converter on the merged folder was not run, so two things may need attention:
+`llama-quantize` comes from a llama.cpp release build or your own cmake build. The result should be about 0.5 GB for 0.8B. If the converter complains about tensor names or the tokenizer, use a newer llama.cpp.
 
-- If it complains about tensor names or the vision part: the merged folder may have been saved as text-only (fine, the converter handles `Qwen3_5ForCausalLM`) or with a different key layout. Try a newer llama.cpp (`git pull`).
-- If it says `BPE pre-tokenizer was not recognized`: update llama.cpp to the latest, then run `convert_hf_to_gguf_update.py` as suggested on the [Hugging Face forum thread](https://discuss.huggingface.co/t/the-bpe-pre-tokenizer-was-not-recognized/175714) (it needs a Hugging Face token). Qwen3.5 converter support has changed between llama.cpp commits, so the build on the PC and the build on the box should be recent.
+## Level 4. Put the model on the TV
 
-## 6. Quantize to Q4_K_M
+On the box, in Termux, with a link or a path:
 
-Prebuilt llama.cpp binaries for Windows/Linux/macOS are on its [releases page](https://github.com/ggml-org/llama.cpp/releases) (take one that includes `llama-quantize`), or build with cmake.
-
-```
-llama-quantize out/butler-0.8b-f16.gguf out/butler-0.8b-Q4_K_M.gguf Q4_K_M
+```bash
+python ~/tv-butler/tools/use_model.py <path-or-URL> [--name NAME]
 ```
 
-The result should be about 0.5 GB for 0.8B (the stock `mradermacher/...-GGUF` Q4_K_M file is 0.53 GB). Quick test on the PC before touching the box: `llama-cli -m out/butler-0.8b-Q4_K_M.gguf -p "hi"`.
+What it does:
 
-## 7. Copy to the TV box and switch
+- Downloads a URL into `~/tv-butler/models/` (curl, with resume: run the same command again if it stops). A local path is used in place; `--copy` or `--name` copies it into `models/`.
+- Checks the file starts with the GGUF magic bytes. If not, it stops and changes nothing.
+- Warns if the file is bigger than about 35% of the box's RAM.
+- Saves the current `model_path` as `model_path_prev` in `config.json`, sets the new one, and restarts with `python tools/run.py restart`.
 
-From the PC, over ADB (box IP in place of `BOX_IP`; Termux needs storage access, or push to a shared folder and `cp` inside Termux):
+Ways to get the file to the box: upload the `.gguf` somewhere with a direct link (for example a Hugging Face repo) and give the URL, or `adb push file.gguf /sdcard/Download/` from the PC and then `use_model.py /sdcard/Download/file.gguf --copy` in Termux (needs Termux storage access).
 
-```
-adb connect BOX_IP:5555
-adb push out/butler-0.8b-Q4_K_M.gguf /sdcard/Download/
-```
+Go back to the previous model:
 
-Then in Termux on the box:
-
-```
-cp /sdcard/Download/butler-0.8b-Q4_K_M.gguf ~/tv-butler/models/
+```bash
+python ~/tv-butler/tools/use_model.py --rollback
 ```
 
-Or over SSH/scp if Termux runs `sshd` (default Termux port is 8022):
+Old files are never deleted. Running `--rollback` again switches forward.
 
-```
-scp -P 8022 out/butler-0.8b-Q4_K_M.gguf USER@BOX_IP:~/tv-butler/models/
-```
+### Compare before and after
 
-Edit `~/tv-butler/config.json` and set the key `"model_path"` to the new file, for example:
-
-```
-"model_path": "~/tv-butler/models/butler-0.8b-Q4_K_M.gguf"
-```
-
-(use the same path form as the existing value in that file), then restart:
-
-```
-sh ~/tv-butler/start.sh restart
-```
-
-To go back, put the old file name in `model_path` and restart. Keep the old file.
-
-## 8. Evaluate (before and after)
-
-Always compare with the same phrases, otherwise you cannot tell if it got better.
-
-1. Before switching the model, run the phrases: the repo has `tests/phrases_basic.txt` and the bench tool `python tools/bench.py` (see its `--help`). Save the output.
-2. Switch the model (step 7), run the same again, and compare.
-3. Count how many replies are valid: right language, one line, up to 14 to 18 words, makes sense, fits the persona. Stock model: 8 of 15 in our test. Aim for 13+ of 15.
-4. Add 10 new phrases you did not write examples for. If those are good, the model learned the style; if only the old phrases are good, it memorized (too many epochs or too little data).
-5. In daily use, copy `butler.log` again after a week, mark the good lines, rebuild the dataset and retrain. This is the loop that keeps improving it.
-
-## Colab quick path
-
-No GPU at home? Open [colab.research.google.com](https://colab.research.google.com), New notebook, Runtime, Change runtime type, **T4 GPU**. Put your `data/train.jsonl` and `data/val.jsonl` aside (made on your PC with `make_dataset.py`, which needs no GPU). Then run these cells in order. [not verified: written without running Colab]
-
-Cell 1, get the repo and packages:
-```
-!git clone https://github.com/Bodila51/uncensored-AImodel-for-TV.git tv-butler
-%cd tv-butler
-!pip install -q -U "transformers>=5" peft trl datasets accelerate sentencepiece
-```
-(Colab may need a runtime restart after the install.)
-
-Cell 2, upload your data (pick `train.jsonl` and `val.jsonl`):
-```
-from google.colab import files
-import os
-os.makedirs("data", exist_ok=True)
-for name, content in files.upload().items():
-    open("data/" + name, "wb").write(content)
-```
-
-Cell 3, train and merge (T4 uses fp16 automatically):
-```
-!python training/train_lora.py --base huihui-ai/Huihui-Qwen3.5-0.8B-abliterated --data data/train.jsonl --out out/butler-0.8b --epochs 3
-```
-
-Cell 4, convert and quantize in Colab too (so you only download 0.5 GB):
-```
-!git clone --depth 1 https://github.com/ggml-org/llama.cpp
-!pip install -q -r llama.cpp/requirements.txt
-!python llama.cpp/convert_hf_to_gguf.py out/butler-0.8b/merged --outfile out/butler-f16.gguf --outtype f16
-!cmake -S llama.cpp -B llama.cpp/build -DGGML_CUDA=OFF -DLLAMA_CURL=OFF > /dev/null && cmake --build llama.cpp/build --target llama-quantize -j 4
-!llama.cpp/build/bin/llama-quantize out/butler-f16.gguf out/butler-Q4_K_M.gguf Q4_K_M
-```
-
-Cell 5, download:
-```
-from google.colab import files
-files.download("out/butler-Q4_K_M.gguf")
-```
-
-Then continue at step 7. The free Colab session is limited in time and may be reset; download the file as soon as it exists.
+1. Before switching, run the same phrases and save the output: `tests/phrases_basic.txt` and `python tools/bench.py`.
+2. Switch, run again, compare.
+3. Count valid replies: right language, one line, up to 14 to 18 words, makes sense, fits the character. The stock model scored 8 of 15 in our test. Aim for 13 or more.
+4. Add 10 phrases you did not write examples for. If those are good the model learned the style. If only the old ones are good, it memorized.
+5. After a week, copy `butler.log` again, mark good lines, rebuild and retrain.
 
 ## Honest limits
 
-- 0.8B stays small. Fine-tuning improves style and coherence. It does **not** add knowledge: it will still get facts wrong, and it cannot do math or remember a conversation (chat memory is off on the box).
-- It learns what your examples show. Few or repetitive examples give repetitive, overfitted lines (the same joke every time). More variety in the data is the fix.
-- Speed on the box does not change. Same architecture, same size, same quantization, so the same tokens per second.
-- The commands are still handled by rules, not the model. A better model makes the replies better, not the actions.
-- Do not train on the model's own bad output, and keep private details (names, addresses, Wi-Fi passwords) out of the data. The tuned model can repeat anything in it.
-- The abliterated base has its safety refusals removed. Your data decides what it says; keep the persona rules (no slurs, no hate, nothing sexual).
-- Everything marked [not verified] needs a real run on a GPU before you rely on it.
+- 0.8B stays small. Fine-tuning improves style and coherence. It does not add knowledge or memory.
+- Few or repetitive examples give repetitive lines. Variety in the data is the fix.
+- Speed does not change: same size, same quantization, same tokens per second.
+- Commands are handled by rules, not by the model. A better model improves replies, not actions.
+- Scripted lines (`script.json`) are pre-written. Training on them teaches the model the same voice; it does not make them model output.
+- The abliterated base has its refusals removed. Your data decides what it says. Keep the persona rules.
+- Everything marked [not verified] needs a real run before you rely on it.
 
 ## Sources
 
 - Unsloth Qwen3.5 fine-tuning guide: https://unsloth.ai/docs/models/qwen3.5/fine-tune
-- llama.cpp converter (`conversion/qwen.py`, class `Qwen3_5TextModel`): https://github.com/ggml-org/llama.cpp
+- llama.cpp converter: https://github.com/ggml-org/llama.cpp
 - Base model: https://huggingface.co/huihui-ai/Huihui-Qwen3.5-0.8B-abliterated
 - GGUF used on the box: https://huggingface.co/mradermacher/Huihui-Qwen3.5-0.8B-abliterated-GGUF

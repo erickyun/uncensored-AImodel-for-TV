@@ -3,13 +3,15 @@
 Runs inside Termux on the box itself (adb to itself: emulator-5554).
 Each function returns a short summary string for the log, or "".
 """
+import json
 import os
 import re
 import subprocess
 import time
 import urllib.parse
+import urllib.request
 
-from config import CFG
+from config import CFG, ROOT
 
 DEV = os.environ.get("TVBOX_ADB", CFG["adb_serial"])
 YT = "com.google.android.youtube.tv"
@@ -22,11 +24,37 @@ SAFE_URL = re.compile(r"^https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+$")  # no 
 LIB_URL = f"http://127.0.0.1:{CFG['port']}/lib/lib.html"
 SCREENSAVER = "http://localhost:8080/"
 TYPE_DELAY = 0.22  # pause between letters so typing is visible on camera
+TRACE = os.path.join(ROOT, "logs", "trace.log")
+TRACE_MAX = 2_000_000  # bytes; the file is truncated past this
+
+
+def trace(*lines):
+    """Human-readable trace for the on-screen terminal: every adb command, parse result, model prompt.
+    Appends timestamped lines to ROOT/logs/trace.log (config key "trace": false switches it off)."""
+    if not CFG.get("trace", True):
+        return
+    try:
+        os.makedirs(os.path.dirname(TRACE), exist_ok=True)
+        if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
+            open(TRACE, "w").close()
+        with open(TRACE, "a", encoding="utf-8") as f:
+            for l in lines:
+                for sub in (str(l).splitlines() or [""]):
+                    f.write(time.strftime("%H:%M:%S ") + sub + "\n")
+    except Exception:
+        pass
 
 
 def adb(*args, timeout=30):
+    if len(args) >= 3 and tuple(args[:3]) == ("shell", "input", "keyevent"):
+        trace(*[f"$ input keyevent {c}" for c in args[3:]])  # each key press on its own line
+    else:
+        trace("$ adb -s " + DEV + " " + " ".join(str(a) for a in args))
     out = subprocess.run(["adb", "-s", DEV, *args], capture_output=True, text=True, timeout=timeout)
-    return (out.stdout + out.stderr).strip()
+    res = (out.stdout + out.stderr).strip()
+    if res and not (len(args) >= 2 and args[1] == "input"):
+        trace(*["  < " + l[:120] for l in res.splitlines()[:3]])
+    return res
 
 
 def sh(cmd, timeout=30):
@@ -55,7 +83,9 @@ def playback():
 
 def screen():
     """Raw screenshot: a function px(x, y) -> (r, g, b)."""
+    trace(f"$ adb -s {DEV} exec-out screencap")
     raw = subprocess.run(["adb", "-s", DEV, "exec-out", "screencap"], capture_output=True, timeout=30).stdout
+    trace(f"  < {len(raw)} bytes raw RGBA")
     w = int.from_bytes(raw[0:4], "little")
     hdr = len(raw) - w * int.from_bytes(raw[4:8], "little") * 4
 
@@ -130,11 +160,16 @@ def first_card_focused():
 
 
 def yt_prepare(query):
-    """First half: open YouTube, search, erase the old text, type the query on screen (visible on camera)."""
+    """First half: a clean start of YouTube, search, type the query on screen (visible on camera).
+    YouTube remembers its last screen, often a player: letters typed there would hit the video
+    (space = pause, L = +10 s, M = mute). So a running YouTube is force-stopped and opened from scratch:
+    home screen, empty search box, nothing to erase."""
+    if sh(f"pidof {YT}").strip():
+        sh(f"am force-stop {YT}")
+        time.sleep(0.5)
     yt_open()
     key("KEYCODE_SEARCH")
     time.sleep(1.5)
-    key(*["KEYCODE_DEL"] * 40)
     type_text(query)
     return f"typed '{query}'"
 
@@ -145,9 +180,65 @@ def yt_more(text):
     return f"typed more '{text}'"
 
 
+YT_SKIP = {"promotedVideoRenderer", "adSlotRenderer", "searchPyvRenderer", "reelShelfRenderer",
+           "promotedSparklesWebRenderer", "shelfRenderer"}  # ads, Shorts and shelves
+VIDEO_ID = re.compile(r"^[\w-]{11}$")
+
+
+def _yt_walk(o):
+    """Yield (videoId, title) of real videos in ytInitialData order, skipping ad / Shorts / shelf renderers."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in YT_SKIP:
+                continue
+            if k == "videoRenderer" and isinstance(v, dict) and v.get("videoId"):
+                yield v["videoId"], "".join(r.get("text", "") for r in v.get("title", {}).get("runs", []))
+            elif k == "lockupViewModel" and isinstance(v, dict) and v.get("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO":
+                yield v.get("contentId"), v.get("metadata", {}).get("lockupMetadataViewModel", {}).get("title", {}).get("content", "")
+            else:
+                yield from _yt_walk(v)
+    elif isinstance(o, list):
+        for x in o:
+            yield from _yt_walk(x)
+
+
+def parse_yt_results(html):
+    """First real video (videoId, title) in a YouTube results page, or None."""
+    m = re.search(r"var ytInitialData = (\{.*?\});</script>", html, re.S)
+    if not m:
+        return None
+    for vid, title in _yt_walk(json.loads(m.group(1))):
+        if vid and VIDEO_ID.match(vid):
+            return vid, title
+    return None
+
+
+def yt_first_video(query):
+    """First real video in YouTube search, no ads or Shorts: (videoId, title) or None.
+    On a TV the first result card is sometimes an ad."""
+    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
+    trace(f"GET {url}  (pick first non-ad video)")
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI"})  # SOCS=CAI: skips the consent page
+    html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "replace")
+    pick = parse_yt_results(html)
+    if pick:
+        trace(f"  < first real video: {pick[1]} [{pick[0]}]")
+    else:
+        trace("  ! no video found in page")
+    return pick
+
+
 def yt_play(query, t0=None):
-    """Second half: direct results link (focus on the first video), OK, check that it started."""
+    """Second half: results page on screen (for the camera), then the first real video straight away via
+    watch?v= (ads skipped). If the lookup failed: the old way, OK on the first card."""
     t0 = t0 or time.time()
+    try:
+        pick = yt_first_video(query)
+    except Exception as e:
+        trace(f"  ! search failed: {e!r}")
+        pick = None
     q = urllib.parse.quote_plus(query)
     url = f"https://www.youtube.com/results?search_query={q}"
     sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
@@ -155,40 +246,25 @@ def yt_play(query, t0=None):
     if yt_profile_picker():
         sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
         time.sleep(5)
-    key("KEYCODE_DPAD_CENTER")
-    for _ in range(12):
+    if pick:
+        sh(f"am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v={pick[0]}' {YT}")
+    else:
+        key("KEYCODE_DPAD_CENTER")
+    for _ in range(14):
         time.sleep(1)
         st, pos = playback()
         if st == 3 and pos < 20000:
-            return f"youtube playing '{query}' in {time.time() - t0:.0f}s"
+            name = f" -> {pick[1]}" if pick else ""
+            return f"youtube playing '{query}'{name} in {time.time() - t0:.0f}s"
     return f"youtube '{query}': not confirmed playing (state={playback()})"
 
 
 def youtube(query):
-    """Open YouTube, type the query on screen, pick the first video, wait for playback."""
+    """Open YouTube, type the query on screen, play the first real video (no ads)."""
     t0 = time.time()
-    yt_open()
-    key("KEYCODE_SEARCH")
-    time.sleep(1.5)
-    key(*["KEYCODE_DEL"] * 40)  # erase the previous query
-    type_text(query)            # visible on camera: the search box fills itself
-    time.sleep(1.5)             # let the suggestions appear
-    # Next, a direct search link: on that page focus is always on the first video.
-    # No arrow keys: while the YouTube player is alive, screenshots are blank and focus cannot be checked.
-    q = urllib.parse.quote_plus(query)
-    url = f"https://www.youtube.com/results?search_query={q}"
-    sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
-    time.sleep(5)
-    if yt_profile_picker():
-        sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
-        time.sleep(5)
-    key("KEYCODE_DPAD_CENTER")
-    for _ in range(12):
-        time.sleep(1)
-        st, pos = playback()
-        if st == 3 and pos < 20000:  # the new video plays from the start
-            return f"youtube playing '{query}' in {time.time() - t0:.0f}s"
-    return f"youtube '{query}': not confirmed playing (state={playback()})"
+    yt_prepare(query)   # visible on camera: the search box fills itself
+    time.sleep(1.5)     # let the suggestions appear
+    return yt_play(query, t0)
 
 
 # ---------- media and volume ----------
@@ -211,6 +287,25 @@ def skip_fwd():
 
 def skip_back():
     key("KEYCODE_MEDIA_REWIND"); return "rew"
+
+
+def panel_on():
+    """On-screen terminal strip (Termux:Float, CFG["panel"]). The window must hand focus back to the TV:
+    a tap just left of the panel on the bottom row unfocuses it, otherwise the remote and our key presses
+    would go into the terminal."""
+    pn = CFG.get("panel") or {}
+    x, y, h = int(pn.get("x", 1344)), int(pn.get("y", 0)), int(pn.get("h", 1080))
+    key("KEYCODE_HOME")  # on a launcher the tap can at worst hit a harmless tab
+    time.sleep(2.5)
+    sh("am start -n com.termux.window/.TermuxFloatActivity")
+    time.sleep(4)
+    sh(f"input tap {max(0, x - 4)} {y + h - 1}")
+    return "panel on"
+
+
+def panel_off():
+    sh("am force-stop com.termux.window")
+    return "panel off"
 
 
 def next_track():
@@ -295,11 +390,22 @@ def unmute():
 
 # ---------- navigation and apps ----------
 
+def leave_yt_player():
+    """A video is open in YouTube: pause and leave the player. Otherwise the next visit to YouTube
+    resumes the old video instead of opening clean."""
+    if focus() == YT and playback()[0] in (2, 3):
+        key("KEYCODE_MEDIA_PAUSE")
+        time.sleep(0.5)
+        key("KEYCODE_BACK")
+        time.sleep(1)
+
+
 def home():
     """Home = the screen with the list of apps.
     Plain launchers: the HOME key is enough. Operator launchers with tabs (EON and similar) open on a
     "Home" tab with live TV; config home_apps_tab_steps = N moves focus N tabs right to "Apps"."""
     wake()
+    leave_yt_player()
     key("KEYCODE_HOME")
     steps = int(CFG.get("home_apps_tab_steps") or 0)
     if steps <= 0:

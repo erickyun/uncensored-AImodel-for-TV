@@ -1,9 +1,16 @@
 # Troubleshooting
 
-Logs first. Most problems show up there:
+Start with the doctor. It checks everything and prints a fix per problem:
+
+```bash
+python ~/tv-butler/tools/doctor.py
+```
+
+Then logs. Events are in `~/tv-butler/butler.log`, process output is in `~/tv-butler/logs/`:
 
 ```bash
 tail -n 80 ~/tv-butler/butler.log
+ls ~/tv-butler/logs
 sh ~/tv-butler/start.sh status
 ```
 
@@ -114,6 +121,37 @@ sh ~/tv-butler/start.sh restart
 ## Telegram replies take a minute or more
 
 Cause: a broken IPv6 route. On some networks the connection to `api.telegram.org` over IPv6 hangs for 40-80 s (measured: IPv4 15/15 requests under 0.7 s). The bot forces IPv4 for DNS at start, so update `tools/telegram_bot.py` and restart it. If replies are still slow, check that the box has working IPv4 internet.
+
+## No voice, but the log shows the reply
+
+The speech process can go stale after a long uptime or after Termux:API was updated. Restart the butler, then run the doctor:
+
+```bash
+sh ~/tv-butler/start.sh restart
+python ~/tv-butler/tools/doctor.py
+```
+
+Also check that Termux:API is installed from the same source as Termux and that "voice" is on (say "turn on your voice").
+
+## Play Protect blocks the plugin install
+
+The installer adds Termux:API, Termux:Boot and Termux:Float. If Play Protect stops it: Settings > Developer options > turn off "Verify apps over USB", run the installer again, then turn it back on.
+
+## Typed letters go into a playing video
+
+Fixed. Before typing a search, the butler now restarts YouTube clean, so the letters land in the search box. If you still see it, update (`git pull`) and restart.
+
+## Commands that start with "Okay," are ignored
+
+Fixed. "Okay," and "please" from dictation are now ignored, so "Okay, pause" works like "pause". Update if you still see it.
+
+## The panel steals the remote focus
+
+The on-screen terminal is a window. If the remote seems stuck on it, tap or click outside the window, or say "hide terminal".
+
+## Netflix says "device isn't compatible"
+
+Netflix only runs on certified devices. This comes from Netflix and the box, not from the butler. The butler can open the app but cannot work around the check.
 
 ## Still stuck
 

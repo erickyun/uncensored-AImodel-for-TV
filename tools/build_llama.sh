@@ -2,6 +2,8 @@
 # Build llama.cpp (llama-server + llama-bench) inside Termux, tuned for this TV box's CPU.
 # Takes 30-60 minutes on a 4-core TV box. Re-running skips the build if it is already there
 # (FORCE=1 rebuilds). Log: ~/tv-butler/logs/llama-build.log
+# On 32-bit ARM (armv8l) a prebuilt llama-server is downloaded first (seconds instead of an hour);
+# any failure falls back to building from source. --build-from-source (or BUILD_FROM_SOURCE=1) skips the download.
 set -euo pipefail
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
 TAG="${LLAMA_TAG:-v1.0.0}"            # version tested with TV Butler
@@ -14,6 +16,7 @@ if [ -x "$DIR/build/bin/llama-server" ] && [ "${FORCE:-0}" != "1" ]; then
   exit 0
 fi
 
+for a in "$@"; do [ "$a" = "--build-from-source" ] && BUILD_FROM_SOURCE=1; done
 MACHINE="$(uname -m)"
 DOTPROD="$(python "$ROOT/tools/detect.py" --json 2>/dev/null | python -c 'import json,sys; print(int(json.load(sys.stdin)["cpu"]["dotprod"]))' 2>/dev/null || echo 0)"
 case "$MACHINE" in
@@ -29,6 +32,34 @@ case "$MACHINE" in
   *)
     ARCH_FLAGS=(-DGGML_NATIVE=ON) ;;
 esac
+# ---- prebuilt binary (armv8l only): verify sha256, smoke test, else fall through to the source build ----
+PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/Bodila51/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-armv8l}"
+try_prebuilt() { # try_prebuilt <asset name>
+  local asset="$1" tmp; tmp="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/llama-pre.XXXXXX")" || return 1
+  echo "Trying prebuilt llama.cpp: $asset"
+  if curl -fsSL --retry 2 -o "$tmp/$asset" "$PREBUILT_BASE/$asset" && curl -fsSL -o "$tmp/$asset.sha256" "$PREBUILT_BASE/$asset.sha256"; then
+    local want got; want="$(awk '{print tolower($1)}' "$tmp/$asset.sha256" | head -n 1)"; got="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
+    echo "  sha256 $got"
+    if [ -n "$want" ] && [ "$want" = "$got" ]; then
+      mkdir -p "$tmp/x" && tar xzf "$tmp/$asset" -C "$tmp/x" 2>/dev/null
+      local srv; srv="$(find "$tmp/x" -name llama-server -type f | head -n 1)"
+      if [ -n "$srv" ]; then
+        rm -rf "$DIR/build/bin"; mkdir -p "$DIR/build/bin"
+        cp -a "$(dirname "$srv")"/. "$DIR/build/bin/"; chmod +x "$DIR/build/bin/"* 2>/dev/null
+        if timeout 30 "$DIR/build/bin/llama-server" --version >/dev/null 2>&1; then
+          rm -rf "$tmp"; echo "Prebuilt llama.cpp works: $DIR/build/bin/llama-server"; return 0
+        fi
+        echo "  smoke test failed (illegal instruction or missing library)"
+      else echo "  archive has no llama-server"; fi
+    else echo "  sha256 does not match the published one: discarded"; fi
+  else echo "  not available (offline or release missing)"; fi
+  rm -rf "$tmp" "$DIR/build/bin"; return 1
+}
+if [ "$MACHINE" = "armv8l" ] && [ "${BUILD_FROM_SOURCE:-0}" != "1" ]; then
+  if [ "$DOTPROD" = "1" ] && try_prebuilt llama-termux-armv8l-dotprod.tar.gz; then exit 0; fi
+  if try_prebuilt llama-termux-armv8l.tar.gz; then exit 0; fi
+  echo "No usable prebuilt binary: building from source (30-60 min)."
+fi
 JOBS=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))   # keep one core for the TV
 
 {
