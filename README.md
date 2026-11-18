@@ -1,5 +1,7 @@
 # Uncensored AI model for TV (TV Butler)
 
+![The butler on a real TV: a Telegram chat on the phone, the live log of the model on the right 30% of the screen](docs/img/demo.webp)
+
 A small uncensored language model that lives inside your Android TV box and runs it. The model runs locally (llama.cpp in Termux). The box presses its own remote buttons through local adb and talks back with Android text-to-speech.
 You send it commands from Telegram or from any phone on your home Wi-Fi: "play Dune", "louder", "good night". It types the search into YouTube on the screen and starts the video.
 By default it is a sarcastic, slightly rude butler that roasts what you picked. No cloud model, no account, no subscription.
