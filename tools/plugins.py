@@ -190,7 +190,7 @@ def verify_help():
 
 def sh(cmd, timeout=60):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         return (p.stdout + p.stderr).strip()
     except Exception as e:
         return f"ERR {e!r}"

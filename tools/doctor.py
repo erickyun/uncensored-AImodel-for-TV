@@ -83,7 +83,7 @@ def ram_status(mb):
 
 def run(cmd, timeout=15):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         return (p.stdout + p.stderr).strip()
     except Exception as e:
         return f"ERR {e!r}"

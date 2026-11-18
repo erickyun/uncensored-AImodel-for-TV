@@ -50,7 +50,7 @@ def app_name(pkg):
 
 def run(cmd, timeout=20):
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         return (out.stdout + out.stderr).strip()
     except Exception as e:
         return f"ERR {e!r}"

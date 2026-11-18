@@ -3,7 +3,7 @@
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
 ask() { local a; read -r -p "$1 [y/N] " a; [ "$a" = y ] || [ "$a" = Y ]; }
 SERIAL="$(python -c "import json; print(json.load(open('$ROOT/config.json'))['adb_serial'])" 2>/dev/null || echo 127.0.0.1:5555)"
-adbq() { adb -s "$SERIAL" "$@" 2>/dev/null; }
+adbq() { adb -s "$SERIAL" "$@" </dev/null 2>/dev/null; }  # adb shell would eat the answers to the questions below
 
 python "$ROOT/tools/run.py" stop 2>/dev/null
 rm -f "$HOME/.termux/boot/tv-butler.sh" && echo "autostart removed"

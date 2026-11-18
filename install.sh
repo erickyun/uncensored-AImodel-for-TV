@@ -142,10 +142,10 @@ if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; 
   unset TOK
 fi
 if yesno "Let the butler play videos from a USB flash drive (gives Termux read access to storage)?" n; then
-  adb -s "$SERIAL" shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE \
+  adb -s "$SERIAL" shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE </dev/null \
     && echo "  granted (undo: adb shell pm revoke com.termux android.permission.READ_EXTERNAL_STORAGE)"
 fi
-if [ "$PANEL" != no ] && adb -s "$SERIAL" shell pm list packages com.termux.window 2>/dev/null | grep -q com.termux.window; then
+if [ "$PANEL" != no ] && adb -s "$SERIAL" shell pm list packages com.termux.window </dev/null 2>/dev/null | grep -q com.termux.window; then
   if yesno "Show a live butler log on the right 30% of the TV screen (Termux:Float panel)?" y; then
     python "$ROOT/tools/plugins.py" panel || warn "Panel setup did not finish (see above)."
   fi
@@ -161,7 +161,7 @@ sleep 20
 sh "$ROOT/start.sh" start >> "$ROOT/logs/boot.log" 2>&1
 EOF
 chmod +x "$HOME/.termux/boot/tv-butler.sh"
-adb -s "$SERIAL" shell pm list packages com.termux.boot | grep -q com.termux.boot \
+adb -s "$SERIAL" shell pm list packages com.termux.boot </dev/null | grep -q com.termux.boot \
   || warn "Termux:Boot is not installed: no autostart after a reboot. Run: python $ROOT/tools/plugins.py --only boot, then open it once."
 
 sh "$ROOT/start.sh" restart
