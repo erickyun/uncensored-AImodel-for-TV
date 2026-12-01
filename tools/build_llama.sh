@@ -2,8 +2,9 @@
 # Build llama.cpp (llama-server + llama-bench) inside Termux, tuned for this TV box's CPU.
 # Takes 30-60 minutes on a 4-core TV box. Re-running skips the build if it is already there
 # (FORCE=1 rebuilds). Log: ~/tv-butler/logs/llama-build.log
-# On 32-bit ARM (armv8l) a prebuilt llama-server is downloaded first (seconds instead of an hour);
-# any failure falls back to building from source. --build-from-source (or BUILD_FROM_SOURCE=1) skips the download.
+# On ARMv8 boxes (armv8l or aarch64) a prebuilt llama-server is downloaded first (seconds instead of an hour)
+# when its sha256 is pinned below; any failure falls back to building from source.
+# --build-from-source (or BUILD_FROM_SOURCE=1) skips the download.
 set -euo pipefail
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
 TAG="${LLAMA_TAG:-v1.0.0}"            # version tested with TV Butler (label only)
@@ -35,14 +36,16 @@ case "$MACHINE" in
   *)
     ARCH_FLAGS=(-DGGML_NATIVE=ON) ;;
 esac
-# ---- prebuilt binary (armv8l only): verify sha256, smoke test, else fall through to the source build ----
-# Only your own release is tried, and only when its sha256 is written HERE in the repo: a checksum
-# downloaded next to the file would prove nothing. Empty = never download, always build from source.
-# To fill them: build once on the box, pack build/bin into the .tar.gz, upload it to the release below,
-# then put the output of  sha256sum <file>.tar.gz  here and commit.
-PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/erickyun/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-armv8l}"
-PREBUILT_SHA256_DOTPROD=""   # llama-termux-armv8l-dotprod.tar.gz
-PREBUILT_SHA256_PLAIN=""     # llama-termux-armv8l.tar.gz
+# ---- prebuilt binary: verify sha256, smoke test, else fall through to the source build ----
+# Built by .github/workflows/build-llama.yml (same commit, patches and CPU flags, Android NDK) and checked
+# against the sha256 written HERE in the repo: a checksum downloaded next to the file would prove nothing.
+# Empty = never download that one, build from source. Provenance:
+#   gh attestation verify <file>.tar.gz -R erickyun/uncensored-AImodel-for-TV
+PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/erickyun/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-b1b770d}"
+PREBUILT_SHA256_ARMV8L=""            # llama-termux-armv8l.tar.gz
+PREBUILT_SHA256_ARMV8L_DOTPROD=""    # llama-termux-armv8l-dotprod.tar.gz
+PREBUILT_SHA256_AARCH64=""           # llama-termux-aarch64.tar.gz
+PREBUILT_SHA256_AARCH64_DOTPROD=""   # llama-termux-aarch64-dotprod.tar.gz
 try_prebuilt() { # try_prebuilt <asset name> <sha256 pinned in this file>
   local asset="$1" want; want="$(printf '%s' "${2:-}" | tr 'A-F' 'a-f')"
   if ! printf '%s' "$want" | grep -qE '^[0-9a-f]{64}$'; then
@@ -68,10 +71,17 @@ try_prebuilt() { # try_prebuilt <asset name> <sha256 pinned in this file>
   else echo "  not available (offline or release missing)"; fi
   rm -rf "$tmp" "$DIR/build/bin"; return 1
 }
-if [ "$MACHINE" = "armv8l" ] && [ "${BUILD_FROM_SOURCE:-0}" != "1" ]; then
-  if [ "$DOTPROD" = "1" ] && try_prebuilt llama-termux-armv8l-dotprod.tar.gz "$PREBUILT_SHA256_DOTPROD"; then exit 0; fi
-  if try_prebuilt llama-termux-armv8l.tar.gz "$PREBUILT_SHA256_PLAIN"; then exit 0; fi
-  echo "No usable prebuilt binary: building from source (30-60 min)."
+if [ "${BUILD_FROM_SOURCE:-0}" != "1" ]; then
+  case "$MACHINE" in
+    armv8l)        P=llama-termux-armv8l;  SUM="$PREBUILT_SHA256_ARMV8L";  SUM_DP="$PREBUILT_SHA256_ARMV8L_DOTPROD" ;;
+    aarch64|arm64) P=llama-termux-aarch64; SUM="$PREBUILT_SHA256_AARCH64"; SUM_DP="$PREBUILT_SHA256_AARCH64_DOTPROD" ;;
+    *)             P="" ;;
+  esac
+  if [ -n "$P" ]; then
+    if [ "$DOTPROD" = "1" ] && try_prebuilt "$P-dotprod.tar.gz" "$SUM_DP"; then exit 0; fi
+    if try_prebuilt "$P.tar.gz" "$SUM"; then exit 0; fi
+    echo "No usable prebuilt binary: building from source (30-60 min)."
+  fi
 fi
 JOBS=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))   # keep one core for the TV
 

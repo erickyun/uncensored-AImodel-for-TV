@@ -1,0 +1,154 @@
+# Build llama.cpp for Termux on Android TV boxes, on GitHub's servers instead of the box (30-60 min there).
+# Same source commit, patches and CPU flags as tools/build_llama.sh, cross-compiled with the Android NDK.
+# Output: one release with 4 .tar.gz files, their sha256 in the job summary, and a signed build
+# provenance attestation per file. Check one with:
+#   gh attestation verify llama-termux-armv8l.tar.gz -R erickyun/uncensored-AImodel-for-TV
+# Then copy the sha256 values into tools/build_llama.sh (PREBUILT_SHA256_*). The script only trusts those.
+# Existing release files are never replaced, so pinned checksums cannot silently change.
+name: build-llama
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/build-llama.yml
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_REF: b1b770d90d94cad9e9ea5b993bdbc383a522fb28   # ggml-org/llama.cpp tag v1.0.0, same as build_llama.sh
+  RELEASE_TAG: llama-v1.0.0-b1b770d                      # PREBUILT_BASE in build_llama.sh points here
+  ANDROID_API: "24"                                     # Android 7+, Termux's minimum
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: armv8l,          abi: armeabi-v7a, machine: armv8l,  flags: "-march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=softfp" }
+          - { name: armv8l-dotprod,  abi: armeabi-v7a, machine: armv8l,  flags: "-march=armv8.2-a+dotprod+fp16 -mfpu=neon-fp-armv8 -mfloat-abi=softfp", need: __ARM_FEATURE_DOTPROD }
+          - { name: aarch64,         abi: arm64-v8a,   machine: aarch64, flags: "-march=armv8-a" }
+          - { name: aarch64-dotprod, abi: arm64-v8a,   machine: aarch64, flags: "-march=armv8.2-a+dotprod+fp16", need: __ARM_FEATURE_DOTPROD }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: NDK
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+          grep -h Pkg.Revision "$NDK/source.properties"
+
+      - name: Check the CPU flags really reach the compiler
+        if: matrix.need
+        run: |
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          [ "${{ matrix.abi }}" = armeabi-v7a ] && T=armv7a-linux-androideabi$ANDROID_API || T=aarch64-linux-android$ANDROID_API
+          "$CC" --target=$T ${{ matrix.flags }} -dM -E - </dev/null | grep -w "${{ matrix.need }}"
+
+      - name: Source (pinned commit) and patches
+        run: |
+          mkdir src
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/$LLAMA_REF.tar.gz" | tar xz --strip-components=1 -C src
+          python3 tools/patch_llama.py src "${{ matrix.machine }}"
+
+      - name: Build
+        run: |
+          cmake -S src -B build -G "Unix Makefiles" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DGGML_OPENMP=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_HTML=OFF \
+            -DGGML_NATIVE=OFF -DCMAKE_C_FLAGS="${{ matrix.flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          # the last -march on the ggml CPU compile line is the one that counts: it must be ours, not the NDK default
+          python3 - "${{ matrix.flags }}" <<'PY'
+          import json, sys
+          want = [t for t in sys.argv[1].split() if t.startswith("-march=")][0]
+          cmds = [c["command"] for c in json.load(open("build/compile_commands.json")) if "ggml-cpu" in c["file"]]
+          assert cmds, "no ggml-cpu compile commands"
+          last = [t for t in cmds[0].split() if t.startswith("-march=")][-1]
+          print("effective", last, "| wanted", want)
+          assert last == want, "NDK flags override ours"
+          PY
+          cmake --build build -j"$(nproc)" --target llama-server llama-bench
+
+      - name: Inspect binary (arch, only system libraries)
+        run: |
+          RE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          B=build/bin/llama-server
+          file $B
+          "$RE" -h $B | grep -E "Class|Machine"
+          [ "${{ matrix.abi }}" = armeabi-v7a ] && "$RE" -A $B | grep -E "Tag_CPU_arch|Tag_Advanced_SIMD|Tag_FP_arch" || true
+          NEEDED="$("$RE" -d $B | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | sort | tr '\n' ' ')"
+          echo "NEEDED: $NEEDED"
+          for lib in $NEEDED; do
+            case "$lib" in libc.so|libm.so|libdl.so|liblog.so) ;; *) echo "::error::unexpected library $lib"; exit 1 ;; esac
+          done
+
+      - name: Pack
+        run: |
+          mkdir -p pkg/bin
+          cp build/bin/llama-server build/bin/llama-bench pkg/bin/
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" pkg/bin/*
+          F=llama-termux-${{ matrix.name }}.tar.gz
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C pkg -cf - bin | gzip -n > "$F"
+          sha256sum "$F" | tee "$F.sha256"
+          echo "F=$F" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llama-termux-${{ matrix.name }}
+          path: llama-termux-${{ matrix.name }}.tar.gz*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # create the release, upload files
+      id-token: write        # sign the provenance
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/*.tar.gz
+
+      - name: Release (never replaces existing files)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd out
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false \
+              --title "llama.cpp v1.0.0 (b1b770d) for Termux" \
+              --notes "Built by .github/workflows/build-llama.yml (run $GITHUB_RUN_ID, commit $GITHUB_SHA) from ggml-org/llama.cpp $LLAMA_REF with the Android NDK. Verify: gh attestation verify <file> -R $GITHUB_REPOSITORY"
+          fi
+          have="$(gh release view "$RELEASE_TAG" --json assets -q '.assets[].name')"
+          {
+            echo "### sha256 (copy into tools/build_llama.sh)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for f in *.tar.gz; do
+            if printf '%s\n' "$have" | grep -qx "$f"; then
+              echo "$f already in the release: kept, not replaced (summary shows the released file's sha256)"
+              mkdir -p released && gh release download "$RELEASE_TAG" -p "$f" -D released --clobber
+              (cd released && sha256sum "$f") >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh release upload "$RELEASE_TAG" "$f" "$f.sha256"
+              cat "$f.sha256" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

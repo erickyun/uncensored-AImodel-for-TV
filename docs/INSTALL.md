@@ -44,7 +44,7 @@ What the installer does, in order, and about how long:
 | --- | --- | --- |
 | Packages | Installs python, git, cmake, adb, termux-api and friends with `pkg` | a few minutes |
 | Device check | Reads 32/64-bit, CPU, RAM, storage | seconds |
-| llama.cpp | Downloads a prebuilt build on 32-bit Android with an ARMv8 CPU (armv8l, the most common TV box). Otherwise builds from source | a minute, or 30 to 60 minutes when building |
+| llama.cpp | Downloads a prebuilt build on ARMv8 boxes (32-bit `armv8l`, the most common TV box, and 64-bit `aarch64`), built by GitHub Actions and checked against the sha256 pinned in `tools/build_llama.sh`. Otherwise builds from source | a minute, or 30 to 60 minutes when building |
 | Model | Picks a model that fits from the catalog of free uncensored models and downloads it (the default is 0.53 GB) | depends on your internet |
 | Plugins | Installs Termux:API, Termux:Boot, Termux:Float for your Termux source | a few minutes |
 | Overlay / panel | Lets the terminal window show over other apps and places it on the right 30% of the screen | about a minute, may ask you to confirm on the TV |

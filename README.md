@@ -47,7 +47,7 @@ The installer also installs the Termux plugin apps that match your Termux source
 
 Options: `--yes --skip-build --skip-model --skip-pkg --no-telegram --no-panel --no-plugins --build-from-source`.
 
-On a 32-bit Android system on an ARMv8 CPU (`armv8l`, the most common TV box case) a prebuilt llama.cpp is used and the 30 to 60 minute build is skipped. On other devices it builds from source.
+On ARMv8 boxes (32-bit `armv8l`, the most common TV box case, and 64-bit `aarch64`) a prebuilt llama.cpp is used and the 30 to 60 minute build is skipped. It is built by GitHub Actions in this repo (`.github/workflows/build-llama.yml`) and only used when its sha256 matches the one pinned in `tools/build_llama.sh`. On other devices, or with `--build-from-source`, it builds from source.
 
 Step by step for beginners: [docs/INSTALL.md](docs/INSTALL.md). Check everything afterwards:
 
