@@ -24,9 +24,6 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash -eo pipefail -c 'exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1; bash -eo pipefail "$0"' {0}
     strategy:
       fail-fast: false
       matrix:
@@ -41,27 +38,35 @@ jobs:
           persist-credentials: false
 
       - name: NDK
+        id: ndk
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           test -f "$NDK/build/cmake/android.toolchain.cmake"
           echo "NDK=$NDK" >> "$GITHUB_ENV"
           grep -h Pkg.Revision "$NDK/source.properties"
 
       - name: Check the CPU flags really reach the compiler
+        id: flags
         if: matrix.need
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           [ "${{ matrix.abi }}" = armeabi-v7a ] && T=armv7a-linux-androideabi$ANDROID_API || T=aarch64-linux-android$ANDROID_API
           "$CC" --target=$T ${{ matrix.flags }} -dM -E - </dev/null | grep -w "${{ matrix.need }}"
 
       - name: Source (pinned commit) and patches
+        id: src
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           mkdir src
           curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/$LLAMA_REF.tar.gz" | tar xz --strip-components=1 -C src
           python3 tools/patch_llama.py src "${{ matrix.machine }}"
 
       - name: Build
+        id: build
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           cmake -S src -B build -G "Unix Makefiles" \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_static \
@@ -82,7 +87,9 @@ jobs:
           cmake --build build -j"$(nproc)" --target llama-server llama-bench
 
       - name: Inspect binary (arch, only system libraries)
+        id: inspect
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           RE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           B=build/bin/llama-server
           file $B
@@ -95,7 +102,9 @@ jobs:
           done
 
       - name: Pack
+        id: pack
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1
           mkdir -p pkg/bin
           cp build/bin/llama-server build/bin/llama-bench pkg/bin/
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" pkg/bin/*
@@ -108,6 +117,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          echo "::error::steps: ndk=${{ steps.ndk.outcome }} flags=${{ steps.flags.outcome }} src=${{ steps.src.outcome }} build=${{ steps.build.outcome }} inspect=${{ steps.inspect.outcome }} pack=${{ steps.pack.outcome }}"
           [ -f "$RUNNER_TEMP/step.log" ] || exit 0
           grep -E "error|Error|ERROR|fatal|undefined|No such|not found|Assert" "$RUNNER_TEMP/step.log" | head -n 25 | while IFS= read -r l; do echo "::error::${l:0:400}"; done
           tail -n 15 "$RUNNER_TEMP/step.log" | while IFS= read -r l; do echo "::warning::${l:0:400}"; done
