@@ -113,52 +113,82 @@ class HttpAuthTests(unittest.TestCase):
 
 class TelegramOwnerTests(unittest.TestCase):
     OWNER = "123456789"
+    OWNERS = ("123456789",)
 
     def msg(self, from_id, chat_id, chat_type="private"):
         return {"from": {"id": int(from_id)}, "chat": {"id": int(chat_id), "type": chat_type}}
 
-    def test_owner_id_from_config(self):
-        self.assertEqual(telegram_bot.owner_id({"telegram_owner_id": "123456789"}), "123456789")
-        self.assertEqual(telegram_bot.owner_id({"telegram_owner_id": 123456789}), "123456789")
-        self.assertIsNone(telegram_bot.owner_id({"telegram_owner_id": ""}))
-        self.assertIsNone(telegram_bot.owner_id({"telegram_owner_id": "@me"}))
-        self.assertIsNone(telegram_bot.owner_id({}))
+    def test_owner_ids_forms(self):
+        ids = config.owner_ids
+        self.assertEqual(ids({"telegram_owner_id": "123456789"}), (("123456789",), []))
+        self.assertEqual(ids({"telegram_owner_id": 123456789}), (("123456789",), []))
+        self.assertEqual(ids({"telegram_owner_id": ["123456789", 987654321]}), (("123456789", "987654321"), []))
+        self.assertEqual(ids({"telegram_owner_id": "123456789, 987654321;555666777"})[0],
+                         ("123456789", "987654321", "555666777"))
+        self.assertEqual(ids({"telegram_owner_id": ["123456789", "123456789"]})[0], ("123456789",))
+
+    def test_owner_ids_empty_or_bad(self):
+        ids = config.owner_ids
+        self.assertEqual(ids({"telegram_owner_id": ""}), ((), []))
+        self.assertEqual(ids({}), ((), []))
+        self.assertEqual(ids({"telegram_owner_id": "@me"}), ((), ["@me"]))
+        self.assertEqual(ids({"telegram_owner_id": True}), ((), ["True"]))
+        # one typo switches the whole list off instead of silently dropping it
+        self.assertEqual(ids({"telegram_owner_id": ["123456789", "98765x"]}), ((), ["98765x"]))
+        self.assertEqual(ids({"telegram_owner_id": "-100123456789"}), ((), ["-100123456789"]))  # a group id
 
     def test_only_owner_in_private_chat(self):
         m = self.msg(self.OWNER, self.OWNER)
-        self.assertTrue(telegram_bot.from_owner(m, m["chat"], self.OWNER))
+        self.assertTrue(telegram_bot.from_owner(m, m["chat"], self.OWNERS))
 
     def test_stranger_refused(self):
         m = self.msg("555", "555")
-        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNER))
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNERS))
 
     def test_owner_in_group_refused(self):
         m = self.msg(self.OWNER, "-100123", "supergroup")
-        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNER))
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNERS))
 
     def test_stranger_in_group_with_owner_chat_id_refused(self):
         m = self.msg("555", self.OWNER)
-        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNER))
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], self.OWNERS))
 
     def test_no_owner_refuses_all(self):
         m = self.msg(self.OWNER, self.OWNER)
-        self.assertFalse(telegram_bot.from_owner(m, m["chat"], None))
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], ()))
 
-    def test_button_press_from_stranger_ignored(self):
+    def test_several_owners_each_in_own_chat(self):
+        owners = ("111111111", "222222222")
+        for o in owners:
+            m = self.msg(o, o)
+            self.assertTrue(telegram_bot.from_owner(m, m["chat"], owners), o)
+        # owner B writing into owner A's chat id cannot happen in Telegram, but must not pass either
+        m = self.msg("222222222", "111111111")
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], owners))
+        m = self.msg("333333333", "333333333")
+        self.assertFalse(telegram_bot.from_owner(m, m["chat"], owners))
+
+    def run_callback(self, from_id, chat_id, owners):
         calls = []
         old_api, old_choose = telegram_bot.api, telegram_bot.butler_choose
         telegram_bot.api = lambda method, **p: calls.append(method) or {}
         telegram_bot.butler_choose = lambda aid, value: calls.append("choose") or {"reply": "ok"}
         try:
-            cb = {"id": "1", "data": "ask:a1:hd", "from": {"id": 555},
-                  "message": {"message_id": 1, "chat": {"id": int(self.OWNER), "type": "private"}}}
-            telegram_bot.on_callback(cb, self.OWNER)
-            self.assertNotIn("choose", calls)
-            cb["from"]["id"] = int(self.OWNER)
-            telegram_bot.on_callback(cb, self.OWNER)
-            self.assertIn("choose", calls)
+            cb = {"id": "1", "data": "ask:a1:hd", "from": {"id": int(from_id)},
+                  "message": {"message_id": 1, "chat": {"id": int(chat_id), "type": "private"}}}
+            telegram_bot.on_callback(cb, owners)
         finally:
             telegram_bot.api, telegram_bot.butler_choose = old_api, old_choose
+        return calls
+
+    def test_button_press_from_stranger_ignored(self):
+        self.assertNotIn("choose", self.run_callback("555", self.OWNER, self.OWNERS))
+        self.assertIn("choose", self.run_callback(self.OWNER, self.OWNER, self.OWNERS))
+
+    def test_button_only_for_the_owner_it_was_sent_to(self):
+        owners = ("111111111", "222222222")
+        self.assertIn("choose", self.run_callback("222222222", "222222222", owners))
+        self.assertNotIn("choose", self.run_callback("222222222", "111111111", owners))
 
 
 class LogRotationTests(unittest.TestCase):

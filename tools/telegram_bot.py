@@ -2,9 +2,9 @@
 """Telegram front door for TV Butler.
 
 Plain text -> the butler (TV commands or chat), reply comes back in the chat.
-Only the owner set in config.json ("telegram_owner_id", your numeric Telegram user id) is obeyed,
-and only in a private chat with the bot; everyone else and every group is ignored. Without an owner id
-the bot refuses to start. Token: ~/.config/tv-butler/telegram_token (install.sh asks for both).
+Only the owners set in config.json ("telegram_owner_id": one numeric Telegram user id or a list) are
+obeyed, each only in their own private chat with the bot; everyone else and every group is ignored.
+Without a valid owner id the bot refuses to start. Token: ~/.config/tv-butler/telegram_token (install.sh asks for both).
 Messages travel through Telegram's servers, so this door needs internet (the phone Shortcut does not).
 """
 import json
@@ -30,7 +30,7 @@ socket.getaddrinfo = _ipv4_first
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "butler"))
-from config import CFG, CONF_DIR, TOKEN_HEADER, api_token  # noqa: E402
+from config import CFG, CONF_DIR, TOKEN_HEADER, api_token, owner_ids  # noqa: E402
 
 BUTLER = f"http://127.0.0.1:{CFG['port']}"
 TOKEN = API = BUTLER_TOKEN = ""  # set in main(): importing this module (tests) needs no files
@@ -38,16 +38,12 @@ HELP = ("Write to me like to a person: 'play Dune and turn off in 2 hours', 'lou
         "'open Netflix', a YouTube link, or just chat. /status shows if everything is up.")
 
 
-def owner_id(cfg=CFG):
-    """Owner's numeric Telegram user id from config, or None when missing or not a number."""
-    v = str(cfg.get("telegram_owner_id") or "").strip()
-    return v if v.isdigit() else None
-
-
-def from_owner(obj, chat, owner):
-    """A message or button press counts only if the owner sent it in their private chat with the bot."""
-    return bool(owner) and str((obj.get("from") or {}).get("id", "")) == owner \
-        and chat.get("type") == "private" and str(chat.get("id", "")) == owner
+def from_owner(obj, chat, owners):
+    """A message or button press counts only if an owner sent it in their own private chat with the bot.
+    A button therefore only works for the owner it was sent to."""
+    sender = str((obj.get("from") or {}).get("id", ""))
+    return bool(owners) and sender in owners \
+        and chat.get("type") == "private" and str(chat.get("id", "")) == sender
 
 
 def api(method, **params):
@@ -85,8 +81,8 @@ def ask_message(chat, ask):
         reply_markup=json.dumps({"inline_keyboard": [buttons]}))
 
 
-def on_callback(cb, owner):
-    """A pressed button: owner only, edit the question to the answer, send the next one."""
+def on_callback(cb, owners):
+    """A pressed button: owners only, edit the question to the answer, send the next one."""
     msg = cb.get("message") or {}
     chat = str(msg.get("chat", {}).get("id", ""))
     try:
@@ -94,7 +90,7 @@ def on_callback(cb, owner):
     except Exception:
         pass
     data = cb.get("data") or ""
-    if not from_owner(cb, msg.get("chat") or {}, owner) or not data.startswith("ask:"):
+    if not from_owner(cb, msg.get("chat") or {}, owners) or not data.startswith("ask:"):
         return
     try:
         _, aid, value = data.split(":", 2)
@@ -146,10 +142,14 @@ def handle(text):
 
 def main():
     global TOKEN, API, BUTLER_TOKEN
-    owner = owner_id()
-    if not owner:
+    owners, bad = owner_ids()
+    if bad:
+        sys.exit(f"telegram_owner_id in config.json has entries that are not Telegram user ids: {bad}. "
+                 "Fix them (digits only). The bot will not start until then.")
+    if not owners:
         sys.exit("telegram_owner_id is not set in config.json (your numeric Telegram user id, ask @userinfobot). "
                  "Run install.sh again or add it by hand. The bot will not start without it.")
+    print(f"owners: {len(owners)}", flush=True)
     TOKEN = open(os.path.join(CONF_DIR, "telegram_token")).read().strip()
     API = f"https://api.telegram.org/bot{TOKEN}/"
     BUTLER_TOKEN = api_token()
@@ -163,14 +163,14 @@ def main():
         for u in updates:
             offset = u["update_id"] + 1
             if u.get("callback_query"):
-                on_callback(u["callback_query"], owner)
+                on_callback(u["callback_query"], owners)
                 continue
             msg = u.get("message") or {}
             chat = str(msg.get("chat", {}).get("id", ""))
             text = msg.get("text")
             if not chat or not text:
                 continue
-            if not from_owner(msg, msg.get("chat") or {}, owner):
+            if not from_owner(msg, msg.get("chat") or {}, owners):
                 continue  # not the owner, or not a private chat: stay silent
             if not text.startswith("/"):
                 try:

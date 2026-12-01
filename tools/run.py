@@ -22,7 +22,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "butler"))
-from config import CFG, TOKEN_HEADER, api_token  # noqa: E402
+from config import CFG, TOKEN_HEADER, api_token, owner_ids  # noqa: E402
 
 RUN = os.path.join(ROOT, "run")
 LOGS = os.path.join(ROOT, "logs")
@@ -108,10 +108,12 @@ def start():
     if not alive("butler"):
         spawn("butler", [PY, os.path.join(ROOT, "butler", "butler.py")])
     if os.path.exists(TOKEN) and not alive("telegram"):
-        if str(CFG.get("telegram_owner_id") or "").strip().isdigit():
+        if owner_ids()[0]:
             spawn("telegram", [PY, os.path.join(HERE, "telegram_bot.py")])
         else:
-            print("telegram bot : not started, set telegram_owner_id in config.json (your numeric Telegram user id)")
+            bad = owner_ids()[1]
+            print("telegram bot : not started, " + (f"telegram_owner_id has invalid entries {bad}" if bad else
+                  "set telegram_owner_id in config.json (your numeric Telegram user id)"))
     if started_llm:  # prompt cache warm-up in the background; start returns right away
         spawn("warm", [PY, os.path.abspath(__file__), "warm"])
     time.sleep(2)

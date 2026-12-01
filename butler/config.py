@@ -6,6 +6,7 @@ needs editing to run on another TV box.
 """
 import json
 import os
+import re
 import secrets
 import time
 
@@ -16,8 +17,8 @@ CONFIG_FILE = os.path.join(ROOT, "config.json")
 DEFAULTS = {
     "port": 8099,                       # HTTP API for the Telegram bot (needs the API token, see api_token())
     "host": "127.0.0.1",                # "0.0.0.0" opens the API to the home network (phone Shortcut)
-    "telegram_owner_id": "",
-    "youtube_app": "",                  # "" = auto: SmartTube if installed, else official YouTube; or a package name            # your numeric Telegram user id: the only person the bot obeys
+    "telegram_owner_id": "",            # numeric Telegram user id(s) the bot obeys: "123" or ["123", "456"]
+    "youtube_app": "",                  # "" = auto: SmartTube if installed, else official YouTube; or a package name
     "llm_port": 8081,                   # llama-server, localhost only
     "model_path": os.path.join(ROOT, "models", "model.gguf"),
     "model_id": "",                     # catalog id, informational
@@ -59,6 +60,25 @@ def save(cfg):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, CONFIG_FILE)
+
+
+OWNER_ID_RX = re.compile(r"[0-9]{3,20}")
+
+
+def owner_ids(cfg=None):
+    """(ids, bad) from telegram_owner_id: one id, a list of ids, or ids separated by commas or spaces.
+    ids is a tuple of digit strings. Any bad entry makes ids empty: a typo must not leave a stranger's
+    number in the list or silently drop someone, so the bot stays off until it is fixed."""
+    v = (cfg if cfg is not None else CFG).get("telegram_owner_id")
+    if isinstance(v, (list, tuple)):
+        parts = [str(x).strip() for x in v]
+    else:
+        parts = re.split(r"[\s,;]+", str(v if v is not None else "").strip())
+    parts = [p for p in parts if p]
+    bad = [p for p in parts if not OWNER_ID_RX.fullmatch(p)]
+    if bad:
+        return (), bad
+    return tuple(dict.fromkeys(parts)), []
 
 
 # YouTube apps the butler can drive, in auto-pick order. SmartTube (github.com/yuliskov/SmartTube) takes the

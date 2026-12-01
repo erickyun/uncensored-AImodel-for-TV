@@ -109,6 +109,14 @@ sh ~/tv-butler/start.sh restart
 
 Only this id is obeyed, and only in a private chat with the bot. Messages from anyone else and from groups are ignored. Without an owner id the bot does not start.
 
+Several people can control the TV: list all their ids (each person gets theirs from @userinfobot). The installer accepts them separated by commas.
+
+```json
+"telegram_owner_id": ["123456789", "987654321"]
+```
+
+Everyone listed has full control, each in their own private chat with the bot, and the replies and choice buttons go only to the person who asked. There is one TV, so a new command from one person cancels a choice still waiting for another. If any entry is not a valid id, the bot stays off until it is fixed (`python ~/tv-butler/tools/doctor.py` or `sh ~/tv-butler/start.sh` shows which one).
+
 Plain text goes to the butler. `/status` and `/ping` also work. When you ask for a movie, the bot asks audio, quality and subtitles with buttons. Unanswered questions expire after 2 minutes and never auto-play.
 
 Keep the token private. Anyone who has it can read what the bot receives, but still cannot control the TV without being the owner.
@@ -160,7 +168,7 @@ cp ~/tv-butler/config.example.json ~/tv-butler/config.json
 | `channels_app` | The app used for channel up/down and "channel 5". |
 | `port` | HTTP port. Default 8099. |
 | `host` | Where the HTTP API listens. Default `127.0.0.1` (this box only). `0.0.0.0` opens it to your home network. |
-| `telegram_owner_id` | Your numeric Telegram user id. The only person the bot obeys. |
+| `telegram_owner_id` | Numeric Telegram user id of who may control the TV: `"123456789"`, or several as `["123456789", "987654321"]`. Nobody else is obeyed. |
 | `youtube_app` | Empty = automatic: SmartTube if installed, else official YouTube. Or a package name, e.g. `org.smarttube.stable` or `com.google.android.youtube.tv`. |
 | `trace` | `true` writes every adb command and model call to `logs/trace.log` (the terminal panel shows it). Default `false`; the installer turns it on if you choose the panel. |
 | `log_max_bytes` | `butler.log` is moved to `butler.log.1` past this size. Default 1000000 (1 MB). |

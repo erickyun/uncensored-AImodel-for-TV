@@ -199,9 +199,10 @@ def check_all(cfg):
         add("Telegram bot", PASS if st == "ok" else FAIL if st == "bad-token" else WARN,
             msg if st == "ok" else scrub(msg, tok),
             "" if st == "ok" else "Check the token with @BotFather, then: bash ~/tv-butler/install.sh (Telegram step)")
-        owner = str(cfg.get("telegram_owner_id") or "").strip()
-        add("Telegram owner id", PASS if owner.isdigit() else FAIL, owner if owner.isdigit() else "not set",
-            "" if owner.isdigit() else "Ask @userinfobot for your numeric id, then: bash ~/tv-butler/install.sh (Telegram step)")
+        ids, bad = config.owner_ids(cfg)
+        add("Telegram owner id", PASS if ids else FAIL,
+            ", ".join(ids) if ids else (f"invalid: {', '.join(bad)}" if bad else "not set"),
+            "" if ids else "Digits only, from @userinfobot. Fix telegram_owner_id in config.json or run install.sh (Telegram step)")
     else:
         add("Telegram bot", WARN, "no token saved (optional)", "bash ~/tv-butler/install.sh and paste the @BotFather token")
 

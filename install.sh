@@ -139,31 +139,40 @@ if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; 
   done
   unset TOK
 fi
-# Owner: only this numeric Telegram user id controls the TV (private chat only). No owner id = the bot stays off.
+# Owners: only these numeric Telegram user ids control the TV, each in their own private chat with the bot.
+# One id or several (comma or space separated). No valid owner id = the bot stays off.
 rm -f "$HOME/.config/tv-butler/telegram_owner"   # old "first /start wins" owner file, no longer used
-owner_ok() { printf '%s' "$1" | grep -qE '^[0-9]{3,20}$'; }
-save_owner() { python - "$ROOT" "$1" <<'PY'
+owners_py() { python - "$ROOT" "$@" <<'PY'
 import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "butler"))
 import config
-cfg = config.load(); cfg["telegram_owner_id"] = sys.argv[2]; config.save(cfg)
+if sys.argv[2] == "current":                 # ids now in config.json, comma separated ("" if none or invalid)
+    print(",".join(config.owner_ids(config.load())[0]))
+elif sys.argv[2] == "check":                 # the typed text as ids, "" if any part is not an id
+    print(",".join(config.owner_ids({"telegram_owner_id": sys.argv[3]})[0]))
+elif sys.argv[2] == "save":                  # one id stays a string, several become a list
+    ids = config.owner_ids({"telegram_owner_id": sys.argv[3]})[0]
+    cfg = config.load(); cfg["telegram_owner_id"] = list(ids) if len(ids) > 1 else ids[0]; config.save(cfg)
 PY
 }
-OWNER="$(python -c "import json; print(json.load(open('$ROOT/config.json')).get('telegram_owner_id', ''))")"
-if [ -s "$TOK_FILE" ] && ! owner_ok "$OWNER"; then
-  if owner_ok "${TV_BUTLER_OWNER_ID:-}"; then
-    save_owner "$TV_BUTLER_OWNER_ID" && OWNER="$TV_BUTLER_OWNER_ID" && echo "  Telegram owner id $OWNER saved (from TV_BUTLER_OWNER_ID)."
+OWNER="$(owners_py current)"
+if [ -s "$TOK_FILE" ] && [ -z "$OWNER" ]; then
+  if [ -n "$(owners_py check "${TV_BUTLER_OWNER_ID:-}")" ]; then
+    owners_py save "$TV_BUTLER_OWNER_ID" && OWNER="$(owners_py current)" && echo "  Telegram owner id(s) $OWNER saved (from TV_BUTLER_OWNER_ID)."
   elif [ "$YES" = 0 ] && [ -t 0 ]; then
     echo "Your numeric Telegram user id: send any message to @userinfobot in Telegram and copy the number."
-    echo "Only this id can control the TV, and only in a private chat with the bot. (Enter = skip)"
+    echo "More people may control the TV too: add their ids after yours, separated by commas"
+    echo "(each person gets theirs from @userinfobot). Everyone listed has full control, each only"
+    echo "in their own private chat with the bot. (Enter = skip)"
     for try in 1 2 3; do
-      read -r OID; OID="$(printf '%s' "${OID:-}" | tr -d '[:space:]')"
-      [ -n "$OID" ] || break
-      if owner_ok "$OID"; then save_owner "$OID" && OWNER="$OID" && echo "  owner id $OID saved."; break; fi
-      echo "  That is not a user id (digits only, like 123456789). Again (Enter = skip):"
+      read -r OID
+      [ -n "$(printf '%s' "${OID:-}" | tr -d '[:space:],;')" ] || break
+      IDS="$(owners_py check "$OID")"
+      if [ -n "$IDS" ]; then owners_py save "$IDS" && OWNER="$IDS" && echo "  owner id(s) $IDS saved."; break; fi
+      echo "  Not user ids (digits only, like 123456789, several separated by commas). Again (Enter = skip):"
     done
   fi
-  owner_ok "$OWNER" || warn "No Telegram owner id: the bot stays off. Run install.sh again, or put \"telegram_owner_id\": \"<your id>\" in $ROOT/config.json."
+  [ -n "$OWNER" ] || warn "No Telegram owner id: the bot stays off. Run install.sh again, or put \"telegram_owner_id\": \"<your id>\" in $ROOT/config.json."
 fi
 if yesno "Let the butler play videos from a USB flash drive (gives Termux read access to storage)?" n; then
   adb -s "$SERIAL" shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE </dev/null \
