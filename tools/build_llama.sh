@@ -6,7 +6,10 @@
 # any failure falls back to building from source. --build-from-source (or BUILD_FROM_SOURCE=1) skips the download.
 set -euo pipefail
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
-TAG="${LLAMA_TAG:-v1.0.0}"            # version tested with TV Butler
+TAG="${LLAMA_TAG:-v1.0.0}"            # version tested with TV Butler (label only)
+# The source is downloaded by commit, not by tag: a tag can be moved, a commit cannot.
+# v1.0.0 = b1b770d90d94cad9e9ea5b993bdbc383a522fb28 in ggml-org/llama.cpp. LLAMA_REF overrides it.
+REF="${LLAMA_REF:-b1b770d90d94cad9e9ea5b993bdbc383a522fb28}"
 DIR="$ROOT/llama.cpp"
 LOG="$ROOT/logs/llama-build.log"
 mkdir -p "$ROOT/logs"
@@ -33,12 +36,22 @@ case "$MACHINE" in
     ARCH_FLAGS=(-DGGML_NATIVE=ON) ;;
 esac
 # ---- prebuilt binary (armv8l only): verify sha256, smoke test, else fall through to the source build ----
+# Only your own release is tried, and only when its sha256 is written HERE in the repo: a checksum
+# downloaded next to the file would prove nothing. Empty = never download, always build from source.
+# To fill them: build once on the box, pack build/bin into the .tar.gz, upload it to the release below,
+# then put the output of  sha256sum <file>.tar.gz  here and commit.
 PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/erickyun/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-armv8l}"
-try_prebuilt() { # try_prebuilt <asset name>
-  local asset="$1" tmp; tmp="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/llama-pre.XXXXXX")" || return 1
+PREBUILT_SHA256_DOTPROD=""   # llama-termux-armv8l-dotprod.tar.gz
+PREBUILT_SHA256_PLAIN=""     # llama-termux-armv8l.tar.gz
+try_prebuilt() { # try_prebuilt <asset name> <sha256 pinned in this file>
+  local asset="$1" want; want="$(printf '%s' "${2:-}" | tr 'A-F' 'a-f')"
+  if ! printf '%s' "$want" | grep -qE '^[0-9a-f]{64}$'; then
+    echo "No pinned sha256 for $asset in build_llama.sh: not downloading it."; return 1
+  fi
+  local tmp; tmp="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/llama-pre.XXXXXX")" || return 1
   echo "Trying prebuilt llama.cpp: $asset"
-  if curl -fsSL --retry 2 -o "$tmp/$asset" "$PREBUILT_BASE/$asset" && curl -fsSL -o "$tmp/$asset.sha256" "$PREBUILT_BASE/$asset.sha256"; then
-    local want got; want="$(awk '{print tolower($1)}' "$tmp/$asset.sha256" | head -n 1)"; got="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
+  if curl -fsSL --retry 2 -o "$tmp/$asset" "$PREBUILT_BASE/$asset"; then
+    local got; got="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
     echo "  sha256 $got"
     if [ -n "$want" ] && [ "$want" = "$got" ]; then
       mkdir -p "$tmp/x" && tar xzf "$tmp/$asset" -C "$tmp/x" 2>/dev/null
@@ -51,21 +64,21 @@ try_prebuilt() { # try_prebuilt <asset name>
         fi
         echo "  smoke test failed (illegal instruction or missing library)"
       else echo "  archive has no llama-server"; fi
-    else echo "  sha256 does not match the published one: discarded"; fi
+    else echo "  sha256 does not match the one pinned in build_llama.sh: discarded"; fi
   else echo "  not available (offline or release missing)"; fi
   rm -rf "$tmp" "$DIR/build/bin"; return 1
 }
 if [ "$MACHINE" = "armv8l" ] && [ "${BUILD_FROM_SOURCE:-0}" != "1" ]; then
-  if [ "$DOTPROD" = "1" ] && try_prebuilt llama-termux-armv8l-dotprod.tar.gz; then exit 0; fi
-  if try_prebuilt llama-termux-armv8l.tar.gz; then exit 0; fi
+  if [ "$DOTPROD" = "1" ] && try_prebuilt llama-termux-armv8l-dotprod.tar.gz "$PREBUILT_SHA256_DOTPROD"; then exit 0; fi
+  if try_prebuilt llama-termux-armv8l.tar.gz "$PREBUILT_SHA256_PLAIN"; then exit 0; fi
   echo "No usable prebuilt binary: building from source (30-60 min)."
 fi
 JOBS=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))   # keep one core for the TV
 
 {
-  echo "=== build $TAG on $MACHINE (dotprod=$DOTPROD) $(date)"
+  echo "=== build $TAG ($REF) on $MACHINE (dotprod=$DOTPROD) $(date)"
   rm -rf "$DIR"; mkdir -p "$DIR"
-  curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/$TAG.tar.gz" | tar xz --strip-components=1 -C "$DIR"
+  curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/$REF.tar.gz" | tar xz --strip-components=1 -C "$DIR"
   python "$ROOT/tools/patch_llama.py" "$DIR" "$MACHINE"
   cmake -S "$DIR" -B "$DIR/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_HTML=OFF "${ARCH_FLAGS[@]}"
