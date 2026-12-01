@@ -41,6 +41,7 @@ Notes:
 
 - "Home" opens the apps screen of the box. On boxes with an operator launcher the butler navigates to its Apps tab.
 - YouTube links open in the YouTube app. Other links open in the TV Bro browser.
+- "YouTube" means the official YouTube for Android TV or [SmartTube](https://github.com/yuliskov/SmartTube) (stable, beta, F-Droid and the old `com.liskovsoft` builds), whichever is installed; SmartTube wins when both are. With SmartTube the search is not typed on screen: the video is found and opened by link. To force one, set `youtube_app` in config.json to its package name.
 - "Good night" turns off the TV and applies the bedtime rule.
 - Kids mode blocks horror and stops playback after the limit (60 minutes by default).
 - Dictation fillers are ignored: a leading "Okay," and the word "please" do not change the command.

@@ -155,6 +155,7 @@ Settings are in `~/tv-butler/config.json`. Edit it, then run `sh ~/tv-butler/sta
 | `port` | HTTP port. Default 8099. |
 | `host` | Where the HTTP API listens. Default `127.0.0.1` (this box only). `0.0.0.0` opens it to your home network. |
 | `telegram_owner_id` | Your numeric Telegram user id. The only person the bot obeys. |
+| `youtube_app` | Empty = automatic: SmartTube if installed, else official YouTube. Or a package name, e.g. `org.smarttube.stable` or `com.google.android.youtube.tv`. |
 | `trace` | `true` writes every adb command and model call to `logs/trace.log` (the terminal panel shows it). Default `false`; the installer turns it on if you choose the panel. |
 | `log_max_bytes` | `butler.log` is moved to `butler.log.1` past this size. Default 1000000 (1 MB). |
 

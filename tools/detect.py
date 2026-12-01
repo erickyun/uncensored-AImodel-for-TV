@@ -17,6 +17,9 @@ import socket
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "butler"))
+from config import SMARTTUBE_APPS, YOUTUBE_APPS  # noqa: E402
+
 # ARM "CPU part" ids -> (name, speed factor vs Cortex-A55, has dot-product instructions)
 CPU_PARTS = {
     "0xd03": ("Cortex-A53", 0.75, False), "0xd04": ("Cortex-A35", 0.6, False),
@@ -37,7 +40,7 @@ NAMES = {"com.google.android.youtube.tv": "YouTube", "com.netflix.ninja": "Netfl
          "com.disney.disneyplus": "Disney+", "com.spotify.tv.android": "Spotify", "org.xbmc.kodi": "Kodi",
          "org.videolan.vlc": "VLC", "com.plexapp.android": "Plex", "com.ug.eon.android.tv": "EON TV",
          "com.skyshowtime.skyshowtime.google": "SkyShowtime", "se.mtg.freetv.nova_bg": "Nova Play",
-         "com.davincikids.tv": "DaVinci Kids"}
+         "com.davincikids.tv": "DaVinci Kids", **{p: "SmartTube" for p in SMARTTUBE_APPS}}
 SKIP = {"com", "org", "tv", "android", "app", "application", "google", "mobile", "client", "androidtv", "atv", "se", "ru"}
 
 
@@ -141,7 +144,9 @@ def detect():
     d["tv_apps"] = apps
     d["channels_app"] = next((a for a in LIVE_TV_APPS if a in apps), "")
     d["home_apps_tab_steps"] = TAB_LAUNCHERS.get(d["launcher"], 0)
-    d["youtube"] = "com.google.android.youtube.tv" in apps
+    yt = [p for p in YOUTUBE_APPS if p in apps]  # official YouTube or any SmartTube build
+    d["youtube"] = bool(yt)
+    d["youtube_app"] = yt[0] if yt else ""
     d["browser_tvbro"] = "com.phlox.tvwebbrowser" in apps
     d["cec"] = "mHdmiControlEnabled: true" in adb_sh(serial, "dumpsys hdmi_control | grep mHdmiControlEnabled")
     # Voice: check installed packages, not the TTS service itself (a running butler keeps it busy)
@@ -164,7 +169,7 @@ def summary(d):
         f"adb:       {d['adb_serial'] or 'NOT CONNECTED (allow debugging on the TV screen)'}",
         f"Launcher:  {d['launcher'] or '?'}" + (f" (tabs: Apps is +{d['home_apps_tab_steps']})" if d["home_apps_tab_steps"] else ""),
         f"Live TV:   {d['channels_app'] or 'none found'}",
-        f"YouTube:   {'yes' if d['youtube'] else 'NO'}   TV Bro browser: {'yes' if d['browser_tvbro'] else 'no'}",
+        f"YouTube:   {app_name(d['youtube_app']) + ' (' + d['youtube_app'] + ')' if d.get('youtube_app') else 'yes' if d['youtube'] else 'NO'}   TV Bro browser: {'yes' if d['browser_tvbro'] else 'no'}",
         f"HDMI-CEC:  {'on' if d['cec'] else 'off or unknown'}",
         f"Voice:     " + ("Termux:API + " + ", ".join(d["tts_engines"]) if d["termux_api"] and d["tts_engines"]
                         else "NO: install Termux:API from the same source as Termux" if not d["termux_api"]

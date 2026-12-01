@@ -11,13 +11,12 @@ import time
 import urllib.parse
 import urllib.request
 
-from config import CFG, ROOT
+from config import CFG, ROOT, SMARTTUBE_APPS, YOUTUBE_APPS, YOUTUBE_OFFICIAL
 
 DEV = os.environ.get("TVBOX_ADB", CFG["adb_serial"])
-YT = "com.google.android.youtube.tv"
 BROWSER = "com.phlox.tvwebbrowser"
 CHANNELS = CFG["channels_app"]  # live TV app of this box, "" if none
-APPS = {"youtube": YT, "browser": BROWSER}
+APPS = {"browser": BROWSER}  # "youtube" is resolved at run time: yt_pkg()
 if CHANNELS:
     APPS["channels"] = CHANNELS
 SAFE_URL = re.compile(r"^https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+$")  # no quotes: goes into the shell
@@ -101,10 +100,27 @@ def wake():
         time.sleep(2)
 
 
-# ---------- YouTube ----------
+# ---------- YouTube (official app or SmartTube) ----------
+
+def yt_pkg():
+    """Package of the YouTube app to drive: config youtube_app if set, else the first installed of
+    SmartTube (stable, beta, F-Droid, old com.liskovsoft names) and the official app."""
+    forced = str(CFG.get("youtube_app") or "").strip()
+    if re.fullmatch(r"[A-Za-z][\w.]*", forced):  # goes into the shell: package characters only
+        return forced
+    apps = installed_apps()
+    return next((p for p in YOUTUBE_APPS if p in apps), YOUTUBE_OFFICIAL)
+
+
+def is_smarttube(pkg=None):
+    return (pkg or yt_pkg()) in SMARTTUBE_APPS
+
 
 def yt_profile_picker():
-    """Who is watching? screen: white plus in the dark "Add account" circle. Pick our own account (it has focus)."""
+    """Who is watching? screen: white plus in the dark "Add account" circle. Pick our own account (it has focus).
+    Official YouTube only: SmartTube has no such screen, and a blind OK there would click something."""
+    if is_smarttube():
+        return False
     try:
         px = screen()
         plus, ring, bg = px(950, 502), px(870, 502), px(100, 100)
@@ -119,13 +135,14 @@ def yt_profile_picker():
 
 def yt_open():
     wake()
-    if focus() == YT:
+    yt = yt_pkg()
+    if focus() == yt:
         return
-    cold = not sh(f"pidof {YT}")
-    sh(f"monkey -p {YT} -c android.intent.category.LEANBACK_LAUNCHER 1")
+    cold = not sh(f"pidof {yt}")
+    sh(f"monkey -p {yt} -c android.intent.category.LEANBACK_LAUNCHER 1")
     for _ in range(30):  # wait for YouTube to come to the foreground
         time.sleep(0.3)
-        if focus() == YT:
+        if focus() == yt:
             break
     time.sleep(6 if cold else 1.5)
     yt_profile_picker()
@@ -163,9 +180,15 @@ def yt_prepare(query):
     """First half: a clean start of YouTube, search, type the query on screen (visible on camera).
     YouTube remembers its last screen, often a player: letters typed there would hit the video
     (space = pause, L = +10 s, M = mute). So a running YouTube is force-stopped and opened from scratch:
-    home screen, empty search box, nothing to erase."""
-    if sh(f"pidof {YT}").strip():
-        sh(f"am force-stop {YT}")
+    home screen, empty search box, nothing to erase.
+    SmartTube: only opened. Its search screen and hotkeys differ, so nothing is typed; yt_play then
+    searches and plays through links, which SmartTube handles like the official app."""
+    yt = yt_pkg()
+    if is_smarttube(yt):
+        yt_open()
+        return f"opened SmartTube for '{query}'"
+    if sh(f"pidof {yt}").strip():
+        sh(f"am force-stop {yt}")
         time.sleep(0.5)
     yt_open()
     key("KEYCODE_SEARCH")
@@ -175,7 +198,9 @@ def yt_prepare(query):
 
 
 def yt_more(text):
-    """Type more into the search box (e.g. a Telegram choice: ' russian dub 4k')."""
+    """Type more into the search box (e.g. a Telegram choice: ' russian dub 4k'). SmartTube: nothing typed."""
+    if is_smarttube():
+        return ""
     type_text(text)
     return f"typed more '{text}'"
 
@@ -241,13 +266,14 @@ def yt_play(query, t0=None):
         pick = None
     q = urllib.parse.quote_plus(query)
     url = f"https://www.youtube.com/results?search_query={q}"
-    sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+    yt = yt_pkg()
+    sh(f"am start -a android.intent.action.VIEW -d '{url}' {yt}")
     time.sleep(5)
     if yt_profile_picker():
-        sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+        sh(f"am start -a android.intent.action.VIEW -d '{url}' {yt}")
         time.sleep(5)
     if pick:
-        sh(f"am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v={pick[0]}' {YT}")
+        sh(f"am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v={pick[0]}' {yt}")
     else:
         key("KEYCODE_DPAD_CENTER")
     for _ in range(14):
@@ -393,7 +419,7 @@ def unmute():
 def leave_yt_player():
     """A video is open in YouTube: pause and leave the player. Otherwise the next visit to YouTube
     resumes the old video instead of opening clean."""
-    if focus() == YT and playback()[0] in (2, 3):
+    if focus() in YOUTUBE_APPS and playback()[0] in (2, 3):
         key("KEYCODE_MEDIA_PAUSE")
         time.sleep(0.5)
         key("KEYCODE_BACK")
@@ -428,11 +454,14 @@ def open_app(name):
         return "settings"
     if name == "channels" and not CHANNELS:
         return "no live TV app configured (config channels_app)"
-    pkg = APPS.get(name) or (name if name in installed_apps() else None)  # only real packages go into the shell
+    if name == "youtube":
+        pkg = yt_pkg()
+    else:
+        pkg = APPS.get(name) or (name if name in installed_apps() else None)  # only real packages go into the shell
     if not pkg:
         return f"no app {name!r}"
     sh(f"monkey -p {pkg} -c android.intent.category.LEANBACK_LAUNCHER 1")
-    if pkg == YT:
+    if pkg == YOUTUBE_OFFICIAL:
         time.sleep(6)
         yt_profile_picker()
     return f"open {pkg}"
@@ -459,10 +488,11 @@ def open_url(url):
         return f"bad url {url!r}"
     if YT_URL.match(url):
         wake()
-        sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+        yt = yt_pkg()
+        sh(f"am start -a android.intent.action.VIEW -d '{url}' {yt}")
         time.sleep(5)
         if yt_profile_picker():  # cold start: "Who is watching?" screen, then the link again
-            sh(f"am start -a android.intent.action.VIEW -d '{url}' {YT}")
+            sh(f"am start -a android.intent.action.VIEW -d '{url}' {yt}")
             time.sleep(4)
         for _ in range(10):
             if playback()[0] == 3:

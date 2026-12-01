@@ -208,8 +208,9 @@ def check_all(cfg):
     net = internet()
     add("Internet", PASS if net else WARN, "", "" if net else "Check the TV's Wi-Fi or cable.")
 
-    yt = has_package(pm_all, "com.google.android.youtube.tv") or has_package(pm_all, "com.google.android.youtube")
-    add("YouTube app", PASS if yt else WARN, "", "" if yt else "Install YouTube for Android TV from the Play Store.")
+    yt = next((p for p in config.YOUTUBE_APPS if has_package(pm_all, p)), "")
+    add("YouTube app", PASS if yt else WARN, yt,
+        "" if yt else "Install YouTube for Android TV from the Play Store, or SmartTube (github.com/yuliskov/SmartTube).")
 
     n = count_lines(run(["pgrep", "-f", "termux-tts-speak"]))
     add("Stale TTS processes", PASS if n <= 1 else WARN, f"{n} running",

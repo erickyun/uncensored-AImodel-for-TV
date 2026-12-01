@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import brain
 import hands
-from config import CFG, ROOT, TOKEN_HEADER, api_token
+from config import CFG, ROOT, SMARTTUBE_APPS, TOKEN_HEADER, YOUTUBE_APPS, api_token
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -293,7 +293,7 @@ def do_action(cmd, arg, lang):
         if re.search("[а-яё]", q.lower()):  # Cyrillic cannot be typed with keys: direct search
             hands.yt_open()
             hands.sh("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/results?search_query="
-                     + urllib.parse.quote_plus(q) + f"' {hands.YT}")
+                     + urllib.parse.quote_plus(q) + f"' {hands.yt_pkg()}")
             time.sleep(6)
             hands.key("KEYCODE_DPAD_CENTER")
             return f"youtube link '{q}'"
@@ -383,8 +383,9 @@ LINES = {
 }
 
 
-KNOWN_APPS = {  # what people call the app -> Android TV package
+KNOWN_APPS = {  # what people call the app -> Android TV package ("youtube" = official app or SmartTube, see find_app)
     "youtube": "com.google.android.youtube.tv", "ютуб": "com.google.android.youtube.tv",
+    "smarttube": "org.smarttube.stable", "смарттуб": "org.smarttube.stable",
     "netflix": "com.netflix.ninja", "нетфликс": "com.netflix.ninja",
     "prime video": "com.amazon.amazonvideo.livingroom", "prime": "com.amazon.amazonvideo.livingroom",
     "disney": "com.disney.disneyplus", "дисней": "com.disney.disneyplus",
@@ -410,6 +411,11 @@ def find_app(low):
     inst = hands.installed_apps()
     for word, pkg in KNOWN_APPS.items():
         if re.search(r"(^|\W)" + re.escape(word) + r"($|\W)", low):
+            if pkg in YOUTUBE_APPS:  # YouTube and SmartTube: whichever of them is on this TV
+                yt = hands.yt_pkg()
+                if word in ("smarttube", "смарттуб") and yt not in SMARTTUBE_APPS:
+                    yt = next((p for p in SMARTTUBE_APPS if p in inst), None)
+                return word, (yt if yt in inst else None)
             return word, (pkg if pkg in inst else None)
     for w in re.findall(r"[a-z]{4,}", low):
         if w in APP_STOP:
@@ -422,7 +428,9 @@ def find_app(low):
 
 def app_list_text():
     names = {p: w for w, p in KNOWN_APPS.items() if re.match("[a-z]", w)}
-    have = [names.get(p, p.split(".")[-1]).title() for p in hands.installed_apps() if p != "com.termux"]
+    names.update({p: "smarttube" for p in SMARTTUBE_APPS})
+    have = [names.get(p, p.split(".")[-1]).title().replace("Smarttube", "SmartTube").replace("Youtube", "YouTube")
+            for p in hands.installed_apps() if p != "com.termux"]
     return ", ".join(have[:12])
 
 
@@ -505,8 +513,10 @@ def pre_route(said):
     if CLOSE_APP.search(low):  # "close youtube", "exit": leave the app and go to the apps screen
         found = find_app(low)
         name = next((w for w, p in KNOWN_APPS.items() if found and p == found[1] and re.match("[a-z]", w)), None)
+        if found and found[1] in SMARTTUBE_APPS:
+            name = "youtube" if found[0] in ("youtube", "ютуб") else "smarttube"
         return [{"cmd": "pause", "arg": None}, {"cmd": "home", "arg": None}], \
-            (f"{name.title().replace('Youtube', 'YouTube')} closed. " if name else "Closed. ") + "Back to your apps."
+            (f"{name.title().replace('Youtube', 'YouTube').replace('Smarttube', 'SmartTube')} closed. " if name else "Closed. ") + "Back to your apps."
     if HOME_ANY.search(low):  # "open main screen", "home screen"
         return [{"cmd": "home", "arg": None}], "Home screen. Pick something before you get bored."
     if MODEL_Q.search(low):
@@ -529,7 +539,7 @@ def pre_route(said):
             if pkg is None:
                 return [], f"I don't see a {word.title()} app on this TV. You have: {app_list_text()}."
             name = next((w for w, p in KNOWN_APPS.items() if p == pkg and re.match("[a-z]", w)), word)
-            return [{"cmd": "open_app", "arg": pkg}], f"Opening {name.title()}."
+            return [{"cmd": "open_app", "arg": pkg}], f"Opening {name.title().replace('Smarttube', 'SmartTube')}."
     return None
 
 

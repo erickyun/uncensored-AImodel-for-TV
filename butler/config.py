@@ -16,7 +16,8 @@ CONFIG_FILE = os.path.join(ROOT, "config.json")
 DEFAULTS = {
     "port": 8099,                       # HTTP API for the Telegram bot (needs the API token, see api_token())
     "host": "127.0.0.1",                # "0.0.0.0" opens the API to the home network (phone Shortcut)
-    "telegram_owner_id": "",            # your numeric Telegram user id: the only person the bot obeys
+    "telegram_owner_id": "",
+    "youtube_app": "",                  # "" = auto: SmartTube if installed, else official YouTube; or a package name            # your numeric Telegram user id: the only person the bot obeys
     "llm_port": 8081,                   # llama-server, localhost only
     "model_path": os.path.join(ROOT, "models", "model.gguf"),
     "model_id": "",                     # catalog id, informational
@@ -59,6 +60,13 @@ def save(cfg):
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, CONFIG_FILE)
 
+
+# YouTube apps the butler can drive, in auto-pick order. SmartTube (github.com/yuliskov/SmartTube) takes the
+# same youtube.com/watch?v= and /results?search_query= links as the official app.
+YOUTUBE_OFFICIAL = "com.google.android.youtube.tv"
+SMARTTUBE_APPS = ("org.smarttube.stable", "org.smarttube.beta", "app.smarttube.fdroid",
+                  "com.liskovsoft.smarttubetv", "com.liskovsoft.smarttubetv.beta")
+YOUTUBE_APPS = SMARTTUBE_APPS + (YOUTUBE_OFFICIAL,)
 
 CONF_DIR = os.environ.get("TV_BUTLER_CONF") or os.path.expanduser("~/.config/tv-butler")
 API_TOKEN_FILE = os.path.join(CONF_DIR, "api_token")

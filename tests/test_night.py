@@ -256,10 +256,11 @@ class HandsTests(unittest.TestCase):
     def test_leave_player_only_when_youtube_playing(self):
         keys = []
         with mock.patch.object(hands, "key", lambda *k: keys.append(k)), mock.patch.object(hands.time, "sleep", lambda s: None):
-            with mock.patch.object(hands, "focus", lambda: hands.YT), mock.patch.object(hands, "playback", lambda: (3, 5000)):
-                hands.leave_yt_player()
-            self.assertEqual(keys, [("KEYCODE_MEDIA_PAUSE",), ("KEYCODE_BACK",)])
-            keys.clear()
+            for pkg in ("com.google.android.youtube.tv", "org.smarttube.stable"):
+                with mock.patch.object(hands, "focus", lambda: pkg), mock.patch.object(hands, "playback", lambda: (3, 5000)):
+                    hands.leave_yt_player()
+                self.assertEqual(keys, [("KEYCODE_MEDIA_PAUSE",), ("KEYCODE_BACK",)], pkg)
+                keys.clear()
             with mock.patch.object(hands, "focus", lambda: "other"), mock.patch.object(hands, "playback", lambda: (3, 5000)):
                 hands.leave_yt_player()
             self.assertEqual(keys, [])

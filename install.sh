@@ -66,7 +66,7 @@ PY
 python -c "import json,sys; d=json.load(open('$ROOT/device.json')); sys.exit(0 if d['termux_api'] else 1)" \
   || warn "No voice: install the Termux:API app from the SAME place you got Termux (F-Droid or GitHub), then run install.sh again."
 python -c "import json,sys; d=json.load(open('$ROOT/device.json')); sys.exit(0 if d['youtube'] else 1)" \
-  || warn "YouTube for Android TV is not installed: YouTube commands will not work."
+  || warn "Neither YouTube for Android TV nor SmartTube is installed: YouTube commands will not work."
 
 say "4/9 Settings for this box (config.json)"
 python - "$ROOT" <<'PY'
