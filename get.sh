@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
 # Extra options are passed to install.sh:  curl ... | bash -s -- --yes --no-panel
 set -u
-REPO="https://github.com/Bodila51/uncensored-AImodel-for-TV"
+REPO="https://github.com/erickyun/uncensored-AImodel-for-TV"
 ROOT="${TV_BUTLER_HOME:-$HOME/tv-butler}"
 [ -n "${PREFIX:-}" ] && [ -d "${PREFIX:-/nonexistent}" ] || { echo "Run this inside Termux on the TV box."; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "Installing git..."; yes | pkg update -y >/dev/null 2>&1; pkg install -y git || exit 1; }
