@@ -135,6 +135,19 @@ class RunUpdateTests(unittest.TestCase):
         self.assertEqual(update.target_branch({"update_branch": "-x; rm"}, self.r.box), "stable")  # not a branch name
 
 
+class RemoteHeadTimeoutTests(unittest.TestCase):
+    def test_remote_head_gives_up_quickly(self):
+        """The bot waits for this in its message loop: a dead network must not freeze it for minutes."""
+        seen = []
+
+        def fake_run(args, **kw):
+            seen.append(kw.get("timeout"))
+            raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+        with mock.patch.object(update.subprocess, "run", fake_run):
+            self.assertEqual(update.remote_head("/tmp", "stable"), "")
+        self.assertTrue(seen and seen[0] <= 30, seen)
+
+
 class BotUpdateTests(unittest.TestCase):
     FIRST, SECOND = "111111111", "222222222"
     OWNERS = (FIRST, SECOND)

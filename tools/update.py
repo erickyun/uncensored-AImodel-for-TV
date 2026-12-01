@@ -23,8 +23,8 @@ REBUILD_FILES = ("tools/build_llama.sh", "tools/patch_llama.py", "install.sh")
 BRANCH_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
 
 
-def git(root, *args):
-    r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=300)
+def git(root, *args, timeout=300):
+    r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip()[-300:])
     return r.stdout.strip()
@@ -47,7 +47,7 @@ def target_branch(cfg, root):
 def remote_head(root, branch):
     """Latest commit of origin/<branch>, "" when the branch or the remote cannot be reached."""
     try:
-        out = git(root, "ls-remote", "origin", f"refs/heads/{branch}")
+        out = git(root, "ls-remote", "origin", f"refs/heads/{branch}", timeout=20)  # the bot waits on this
     except Exception:
         return ""
     return out.split()[0] if out else ""
