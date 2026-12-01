@@ -10,6 +10,7 @@ Messages travel through Telegram's servers, so this door needs internet (the pho
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -30,7 +31,8 @@ socket.getaddrinfo = _ipv4_first
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "butler"))
-from config import CFG, CONF_DIR, TOKEN_HEADER, api_token, owner_ids  # noqa: E402
+from config import CFG, CONF_DIR, ROOT, TOKEN_HEADER, api_token, owner_ids  # noqa: E402
+import update  # noqa: E402
 
 BUTLER = f"http://127.0.0.1:{CFG['port']}"
 TOKEN = API = BUTLER_TOKEN = ""  # set in main(): importing this module (tests) needs no files
@@ -38,7 +40,8 @@ HELP = ("Write to me like to a person: 'play Dune and turn off in 2 hours', 'lou
         "'open Netflix', a YouTube link, or just chat.\n"
         "/remote: buttons for volume, playback, Home, TV on/off\n"
         "/screenshot: what is on the TV right now\n"
-        "/status: is everything up")
+        "/status: is everything up\n"
+        "/update: get the latest code (first owner only)")
 SCREENSHOT_FAILED = "Could not take a screenshot. Is adb connected? Try /status."
 # the /remote keyboard: (label, command) rows; commands must be in the butler's REMOTE_CMDS (or "screenshot")
 REMOTE_KEYS = [
@@ -136,6 +139,9 @@ def deliver(chat, reply):
             send_photo(chat, reply[1], "TV screen")
         else:
             api("sendMessage", chat_id=chat, text=SCREENSHOT_FAILED)
+    elif isinstance(reply, tuple) and reply[0] == "update_ask":
+        buttons = [{"text": "⬇️ Update", "callback_data": "up:go"}, {"text": "Cancel", "callback_data": "up:cancel"}]
+        api("sendMessage", chat_id=chat, text=reply[1], reply_markup=json.dumps({"inline_keyboard": [buttons]}))
     elif isinstance(reply, dict):  # the butler asks for settings: reply text, then the first question
         api("sendMessage", chat_id=chat, text=reply.get("reply") or "Done.")
         ask_message(chat, reply["ask"])
@@ -176,6 +182,48 @@ def on_remote(cb, chat, cmd):
         pass
 
 
+def update_prompt(sender, owners):
+    """/update: first owner only. Text when there is nothing to do, else ("update_ask", question)."""
+    if not owners or sender != owners[0]:
+        return "Only the first owner can update the butler."
+    branch = update.target_branch(CFG, ROOT)
+    local, remote = update.local_head(ROOT), update.remote_head(ROOT, branch)
+    if not remote:
+        return f"Could not find branch '{branch}' on GitHub (no internet, or a wrong update_branch in config.json)."
+    if remote == local:
+        return f"Already up to date: {branch} @ {local[:7]}."
+    return ("update_ask", f"Update {branch}: {local[:7]} -> {remote[:7]}?\n"
+                          "The tests run first; if they fail, nothing changes. The bot restarts after the update.")
+
+
+def on_update_button(cb, chat, action):
+    msg = cb.get("message") or {}
+    text = "Update started. I will report each step." if action == "go" else "Update cancelled."
+    try:
+        api("editMessageText", chat_id=chat, message_id=msg["message_id"], text=text)
+    except Exception:
+        pass
+    if action == "go":
+        subprocess.Popen([sys.executable or "python", os.path.join(HERE, "update.py"), "--chat", chat],
+                         cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)  # survives the restart that stops this bot
+
+
+def deliver_update_note(root=ROOT):
+    """After a restart by /update: send its waiting "back online" message once."""
+    path = os.path.join(root, "run", "update_done.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            note = json.load(f)
+        os.remove(path)
+    except (OSError, ValueError):
+        return
+    try:
+        api("sendMessage", chat_id=str(note.get("chat", "")), text=str(note.get("text", "Updated.")))
+    except Exception:
+        pass
+
+
 def on_callback(cb, owners):
     """A pressed button: owners only. Remote keys (rc:) or settings questions (ask:)."""
     msg = cb.get("message") or {}
@@ -183,6 +231,14 @@ def on_callback(cb, owners):
     data = cb.get("data") or ""
     if data.startswith("rc:") and data[3:] in REMOTE_ALLOWED and from_owner(cb, msg.get("chat") or {}, owners):
         return on_remote(cb, chat, data[3:])
+    if data in ("up:go", "up:cancel"):
+        try:
+            api("answerCallbackQuery", callback_query_id=cb["id"])
+        except Exception:
+            pass
+        if from_owner(cb, msg.get("chat") or {}, owners) and str(cb.get("from", {}).get("id", "")) == owners[0]:
+            on_update_button(cb, chat, data[3:])
+        return
     try:
         api("answerCallbackQuery", callback_query_id=cb["id"])
     except Exception:
@@ -224,8 +280,8 @@ def status():
         return f"Butler: down ({e.__class__.__name__}). On the box run: sh ~/tv-butler/start.sh restart"
 
 
-def handle(text):
-    """Returns reply text, or the butler dict with an "ask" question."""
+def handle(text, sender=None, owners=()):
+    """Returns reply text, the butler dict with an "ask" question, or a ("kind", value) tuple for deliver()."""
     t = text.strip()
     cmd = t.split()[0].lower() if t else ""
     if cmd in ("/start", "/help"):
@@ -236,6 +292,8 @@ def handle(text):
         return ("remote", None)
     if cmd == "/screenshot":
         return ("photo", butler_screenshot())
+    if cmd == "/update":
+        return update_prompt(sender, owners)
     if t.startswith("/"):
         return "Unknown command. " + HELP
     return butler_say(t)
@@ -254,6 +312,7 @@ def main():
     TOKEN = open(os.path.join(CONF_DIR, "telegram_token")).read().strip()
     API = f"https://api.telegram.org/bot{TOKEN}/"
     BUTLER_TOKEN = api_token()
+    deliver_update_note()
     offset = 0
     while True:
         try:
@@ -279,7 +338,7 @@ def main():
                 except Exception:
                     pass
             try:
-                reply = handle(text)
+                reply = handle(text, str(msg.get("from", {}).get("id", "")), owners)
             except Exception as e:
                 reply = f"Error: {e}"
             try:
