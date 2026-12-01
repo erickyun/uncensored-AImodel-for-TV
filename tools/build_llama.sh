@@ -91,7 +91,8 @@ JOBS=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))   # keep one core for the TV
   curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/$REF.tar.gz" | tar xz --strip-components=1 -C "$DIR"
   python "$ROOT/tools/patch_llama.py" "$DIR" "$MACHINE"
   cmake -S "$DIR" -B "$DIR/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF \
-    -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_HTML=OFF "${ARCH_FLAGS[@]}"
+    -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_HTML=OFF \
+    -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_UI=OFF "${ARCH_FLAGS[@]}"  # web UI unused: no download from Hugging Face at build time
   cmake --build "$DIR/build" -j"$JOBS" --target llama-server llama-bench
   ls -la "$DIR/build/bin"
   echo "BUILD_DONE $(date)"
