@@ -80,7 +80,9 @@ You can also switch over HTTP, see below.
 
 ## HTTP API
 
-Port 8099. It only accepts connections from your home network (192.168.*, 10.*, 127.*).
+Port 8099, on 127.0.0.1 only unless you set `host` in config.json. It only accepts connections from your home network (192.168.*, 10.*, 172.16-31.*, 127.*).
+
+Every request except `/ping`, `/lib/` and `/media/` needs the API token in a header: `X-Butler-Token: <contents of ~/.config/tv-butler/api_token>`. The file is created on first start (mode 600). Without the header the answer is `401`. This stops web pages opened in the TV browser from sending commands to the butler.
 
 | Request | What it does |
 | --- | --- |
@@ -95,7 +97,7 @@ Port 8099. It only accepts connections from your home network (192.168.*, 10.*, 
 Example:
 
 ```bash
-curl -X POST http://192.168.1.50:8099/say -H "Content-Type: application/json" -d '{"text": "play lofi"}'
+curl -X POST http://127.0.0.1:8099/say -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" -H "Content-Type: application/json" -d '{"text": "play lofi"}'
 ```
 
 Reply:
@@ -109,8 +111,10 @@ Reply:
 Change settings:
 
 ```bash
-curl "http://192.168.1.50:8099/set?persona=polite&kids=1&bedtime=23:30&reply_lang=en"
+curl -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" "http://127.0.0.1:8099/set?persona=polite&kids=1&bedtime=23:30&reply_lang=en"
 ```
+
+To reach the API from another device, set `"host": "0.0.0.0"` in config.json (see [SHORTCUT.md](SHORTCUT.md)) and use the box IP instead of 127.0.0.1.
 
 To find the box IP:
 
@@ -120,4 +124,4 @@ python ~/tv-butler/tools/detect.py
 
 ## USB flash drive
 
-Put videos on a USB flash drive, plug it in, then say "play Dune from the flash drive" or open `http://<box-ip>:8099/lib/lib.html` in a browser. Termux needs storage permission first, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+Put videos on a USB flash drive, plug it in, then say "play Dune from the flash drive" or open `http://127.0.0.1:8099/lib/lib.html` in the TV browser (`http://<box-ip>:8099/lib/lib.html` from another device only when `host` is `0.0.0.0`). Termux needs storage permission first, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

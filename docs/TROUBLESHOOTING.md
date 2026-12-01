@@ -42,7 +42,7 @@ sh ~/tv-butler/start.sh restart
 The first answer after a start takes about 50 to 70 seconds because the model cache is empty. Call `/warm`:
 
 ```bash
-curl http://127.0.0.1:8099/warm
+curl -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" http://127.0.0.1:8099/warm
 ```
 
 Autostart does this for you after boot.

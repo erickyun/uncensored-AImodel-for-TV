@@ -11,6 +11,7 @@ GET  /state, /ping, /set?persona=rude|polite&kids=1|0&roast=bank|model&bedtime=2
 GET  /lib/...         offline media library for TV Bro (video from the USB stick)
 Answers only the home network (192.168.*, 10.*, 127.*).
 """
+import hmac
 import json
 import queue
 import os
@@ -28,13 +29,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import brain
 import hands
-from config import CFG, ROOT
+from config import CFG, ROOT, TOKEN_HEADER, api_token
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 LOG = os.path.join(ROOT, "butler.log")
 STATE_FILE = os.path.join(ROOT, "state.json")
 PORT = int(CFG["port"])
+HOST = str(CFG.get("host") or "127.0.0.1")
+API_TOKEN = ""  # read in __main__ (importing this module, e.g. in tests, touches no files); empty = refuse all
+LOG_MAX = int(CFG.get("log_max_bytes") or 1_000_000)
+# read-only paths the USB library page (opened in the TV browser) loads without a token
+OPEN_PREFIXES = ("/lib/", "/media/")
 LLM = f"http://127.0.0.1:{CFG['llm_port']}/v1/chat/completions"
 PERSONA = json.load(open(os.path.join(HERE, "persona.json"), encoding="utf-8"))
 
@@ -72,6 +78,11 @@ FILLER = re.compile(r"^(песн\w*|трек\w*|клип\w*|видео|роли�
 
 
 def log(**kw):
+    try:  # keep the event log small on the TV's storage: one rotation, butler.log.1
+        if os.path.getsize(LOG) > LOG_MAX:
+            os.replace(LOG, LOG + ".1")
+    except OSError:
+        pass
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": time.strftime("%H:%M:%S"), **kw}, ensure_ascii=False) + "\n")
 
@@ -887,6 +898,13 @@ def lan_ip(ip):
     return len(parts) == 4 and parts[0] == "172" and parts[1].isdigit() and 16 <= int(parts[1]) <= 31
 
 
+def host_ok(host):
+    """Host header must be localhost or a plain IPv4 address, never a domain name."""
+    name = (host or "").strip().lower()
+    name = name.rsplit(":", 1)[0] if name.count(":") == 1 else name
+    return name == "localhost" or bool(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", name))
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -894,6 +912,19 @@ class H(BaseHTTPRequestHandler):
         ip = self.client_address[0]
         if not lan_ip(ip):
             self.send_error(403)
+            return False
+        if not host_ok(self.headers.get("Host")):  # DNS rebinding: a web page reaching us under its own name
+            self.send_error(403)
+            return False
+        path = urllib.parse.urlparse(self.path).path
+        if self.command == "GET" and (path == "/ping" or path.startswith(OPEN_PREFIXES)):
+            return True
+        # Everything that changes the TV or reveals state needs the token in a header. A web page cannot
+        # add that header to a cross-site request without a CORS preflight, which this server never allows,
+        # so a site opened in the TV browser cannot drive the butler through 127.0.0.1.
+        got = self.headers.get(TOKEN_HEADER) or ""
+        if not API_TOKEN or not hmac.compare_digest(got.encode(), API_TOKEN.encode()):
+            self.send_error(401)
             return False
         return True
 
@@ -1044,6 +1075,7 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    API_TOKEN = api_token()
     load_state()
     threading.Thread(target=watchdog, daemon=True).start()
     threading.Thread(target=_speaker, daemon=True).start()
@@ -1057,5 +1089,5 @@ if __name__ == "__main__":
             pass
         time.sleep(2)
         _tts_proc("en-US")  # connect the voice ahead of time so the first phrase does not wait ~8 s
-    log(event="start", port=PORT, tts=HAS_TTS, toast=HAS_TOAST)
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    log(event="start", host=HOST, port=PORT, tts=HAS_TTS, toast=HAS_TOAST)
+    ThreadingHTTPServer((HOST, PORT), H).serve_forever()

@@ -6,13 +6,17 @@ needs editing to run on another TV box.
 """
 import json
 import os
+import secrets
+import time
 
 BUTLER_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.environ.get("TV_BUTLER_HOME") or os.path.dirname(BUTLER_DIR)
 CONFIG_FILE = os.path.join(ROOT, "config.json")
 
 DEFAULTS = {
-    "port": 8099,                       # HTTP API for the phone / Telegram bot
+    "port": 8099,                       # HTTP API for the Telegram bot (needs the API token, see api_token())
+    "host": "127.0.0.1",                # "0.0.0.0" opens the API to the home network (phone Shortcut)
+    "telegram_owner_id": "",            # your numeric Telegram user id: the only person the bot obeys
     "llm_port": 8081,                   # llama-server, localhost only
     "model_path": os.path.join(ROOT, "models", "model.gguf"),
     "model_id": "",                     # catalog id, informational
@@ -30,7 +34,8 @@ DEFAULTS = {
     "roast": "bank",                    # bank | model: who writes the line for commands
     "voice": True,                      # speak aloud; "voice off" / "voice on" commands toggle it
     "ask_settings": True,               # movie from Telegram: ask audio/quality/subtitles with buttons
-    "trace": True,                      # write every adb command / parse / LLM call to ROOT/logs/trace.log
+    "trace": False,                     # True: write every adb command / parse / LLM call to ROOT/logs/trace.log
+    "log_max_bytes": 1_000_000,         # butler.log is rotated to butler.log.1 past this size
     "panel": {"x": 1344, "y": 0, "w": 576, "h": 1080},  # on-screen terminal strip (Termux:Float), screen pixels
     "tts_stream": "MUSIC",              # Android audio stream for speech (ALARM is usually far louder)
 }
@@ -53,6 +58,30 @@ def save(cfg):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, CONFIG_FILE)
+
+
+CONF_DIR = os.environ.get("TV_BUTLER_CONF") or os.path.expanduser("~/.config/tv-butler")
+API_TOKEN_FILE = os.path.join(CONF_DIR, "api_token")
+TOKEN_HEADER = "X-Butler-Token"
+
+
+def api_token():
+    """Shared secret for the HTTP API. Created once (mode 600) by whichever process asks first;
+    the butler and its clients (Telegram bot, start.sh, install.sh) all read the same file."""
+    os.makedirs(CONF_DIR, mode=0o700, exist_ok=True)
+    try:
+        fd = os.open(API_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # only one creator wins
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(secrets.token_urlsafe(32))
+    except FileExistsError:
+        pass
+    for _ in range(20):  # the other process may still be writing it
+        with open(API_TOKEN_FILE, encoding="utf-8") as f:
+            tok = f.read().strip()
+        if tok:
+            return tok
+        time.sleep(0.05)
+    raise RuntimeError(f"empty API token file: {API_TOKEN_FILE}")
 
 
 CFG = load()

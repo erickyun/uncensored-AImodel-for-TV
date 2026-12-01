@@ -266,7 +266,8 @@ class HandsTests(unittest.TestCase):
 
     def test_trace_writes_and_truncates(self):
         path = os.path.join(_HOME, "logs", "trace.log")
-        with mock.patch.object(hands, "TRACE", path), mock.patch.object(hands, "TRACE_MAX", 100):
+        with mock.patch.object(hands, "TRACE", path), mock.patch.object(hands, "TRACE_MAX", 100), \
+                mock.patch.dict(hands.CFG, {"trace": True}):  # off by default, the panel turns it on
             hands.trace("one", "two\nthree")
             txt = open(path, encoding="utf-8").read()
             self.assertEqual(len(txt.splitlines()), 3)
@@ -274,6 +275,12 @@ class HandsTests(unittest.TestCase):
             hands.trace("x" * 200)
             hands.trace("after")
             self.assertEqual(len(open(path, encoding="utf-8").read().splitlines()), 1)
+
+    def test_trace_off_by_default_writes_nothing(self):
+        path = os.path.join(_HOME, "logs", "trace-off.log")
+        with mock.patch.object(hands, "TRACE", path), mock.patch.dict(hands.CFG, {"trace": False}):
+            hands.trace("secret command")
+        self.assertFalse(os.path.exists(path))
 
     def test_adb_traces_each_keyevent(self):
         lines = []

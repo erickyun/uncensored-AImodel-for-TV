@@ -45,7 +45,7 @@ Change `system` (the instructions), `fewshot` (turns that show the model the for
 
 ## Level 2. Collect your own chats
 
-Every request is logged as one JSON line in `~/tv-butler/butler.log` (events). The line holds what you said, what the butler replied and which actions ran. Use it to build your own examples.
+Every request is logged as one JSON line in `~/tv-butler/butler.log` (events). Past 1 MB it moves to `butler.log.1` (only one old copy is kept), so copy both files regularly if you collect training data, or raise `log_max_bytes` in config.json. The line holds what you said, what the butler replied and which actions ran. Use it to build your own examples.
 
 1. Copy the log to your PC (`adb pull` or `scp`).
 2. Open it. In lines whose reply you like, add `"good": true`. To correct a reply, add `"fixed": "the better line"`. Only those lines are used.

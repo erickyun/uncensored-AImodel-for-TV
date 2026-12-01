@@ -22,7 +22,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "butler"))
-from config import CFG  # noqa: E402
+from config import CFG, TOKEN_HEADER, api_token  # noqa: E402
 
 RUN = os.path.join(ROOT, "run")
 LOGS = os.path.join(ROOT, "logs")
@@ -75,7 +75,8 @@ def stop_one(name):
 
 def http(url, timeout=5):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        req = urllib.request.Request(url, headers={TOKEN_HEADER: api_token()})  # the butler API needs it
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except Exception:
         return None
@@ -107,7 +108,10 @@ def start():
     if not alive("butler"):
         spawn("butler", [PY, os.path.join(ROOT, "butler", "butler.py")])
     if os.path.exists(TOKEN) and not alive("telegram"):
-        spawn("telegram", [PY, os.path.join(HERE, "telegram_bot.py")])
+        if str(CFG.get("telegram_owner_id") or "").strip().isdigit():
+            spawn("telegram", [PY, os.path.join(HERE, "telegram_bot.py")])
+        else:
+            print("telegram bot : not started, set telegram_owner_id in config.json (your numeric Telegram user id)")
     if started_llm:  # prompt cache warm-up in the background; start returns right away
         spawn("warm", [PY, os.path.abspath(__file__), "warm"])
     time.sleep(2)

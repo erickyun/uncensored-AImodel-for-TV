@@ -129,8 +129,6 @@ if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; 
     if [ "$RC" = 0 ]; then
       save_token "$TOK"
       echo "  token works: your bot is $NAME. Saved."
-      echo "  Now open $NAME in Telegram and send /start. The FIRST person to send /start becomes the only owner;"
-      echo "  everyone else is ignored. So do it yourself before sharing the bot name."
       break
     elif [ "$RC" = 2 ]; then echo "  Telegram says this token is wrong. Paste it again (Enter = skip):"
     else
@@ -141,6 +139,32 @@ if [ "$TELEGRAM" != no ] && [ ! -s "$TOK_FILE" ] && [ "$YES" = 0 ] && [ -t 0 ]; 
   done
   unset TOK
 fi
+# Owner: only this numeric Telegram user id controls the TV (private chat only). No owner id = the bot stays off.
+rm -f "$HOME/.config/tv-butler/telegram_owner"   # old "first /start wins" owner file, no longer used
+owner_ok() { printf '%s' "$1" | grep -qE '^[0-9]{3,20}$'; }
+save_owner() { python - "$ROOT" "$1" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "butler"))
+import config
+cfg = config.load(); cfg["telegram_owner_id"] = sys.argv[2]; config.save(cfg)
+PY
+}
+OWNER="$(python -c "import json; print(json.load(open('$ROOT/config.json')).get('telegram_owner_id', ''))")"
+if [ -s "$TOK_FILE" ] && ! owner_ok "$OWNER"; then
+  if owner_ok "${TV_BUTLER_OWNER_ID:-}"; then
+    save_owner "$TV_BUTLER_OWNER_ID" && OWNER="$TV_BUTLER_OWNER_ID" && echo "  Telegram owner id $OWNER saved (from TV_BUTLER_OWNER_ID)."
+  elif [ "$YES" = 0 ] && [ -t 0 ]; then
+    echo "Your numeric Telegram user id: send any message to @userinfobot in Telegram and copy the number."
+    echo "Only this id can control the TV, and only in a private chat with the bot. (Enter = skip)"
+    for try in 1 2 3; do
+      read -r OID; OID="$(printf '%s' "${OID:-}" | tr -d '[:space:]')"
+      [ -n "$OID" ] || break
+      if owner_ok "$OID"; then save_owner "$OID" && OWNER="$OID" && echo "  owner id $OID saved."; break; fi
+      echo "  That is not a user id (digits only, like 123456789). Again (Enter = skip):"
+    done
+  fi
+  owner_ok "$OWNER" || warn "No Telegram owner id: the bot stays off. Run install.sh again, or put \"telegram_owner_id\": \"<your id>\" in $ROOT/config.json."
+fi
 if yesno "Let the butler play videos from a USB flash drive (gives Termux read access to storage)?" n; then
   adb -s "$SERIAL" shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE </dev/null \
     && echo "  granted (undo: adb shell pm revoke com.termux android.permission.READ_EXTERNAL_STORAGE)"
@@ -148,6 +172,13 @@ fi
 if [ "$PANEL" != no ] && adb -s "$SERIAL" shell pm list packages com.termux.window </dev/null 2>/dev/null | grep -q com.termux.window; then
   if yesno "Show a live butler log on the right 30% of the TV screen (Termux:Float panel)?" y; then
     python "$ROOT/tools/plugins.py" panel || warn "Panel setup did not finish (see above)."
+    # the panel shows logs/trace.log, which is off by default: switch it on for the panel
+    python - "$ROOT" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "butler"))
+import config
+cfg = config.load(); cfg["trace"] = True; config.save(cfg)
+PY
   fi
 fi
 
@@ -167,17 +198,19 @@ adb -s "$SERIAL" shell pm list packages com.termux.boot </dev/null | grep -q com
 sh "$ROOT/start.sh" restart
 PORT="$(python -c "import json; print(json.load(open('$ROOT/config.json')).get('port', 8099))")"
 for i in $(seq 1 30); do curl -s -m 3 "http://127.0.0.1:$PORT/ping" | grep -q '"ok": true' && break; sleep 2; done
-RES="$(curl -s -m 20 "http://127.0.0.1:$PORT/say?q=what%20time%20is%20it")"
+APITOK="$(python -c "import sys; sys.path.insert(0, '$ROOT/butler'); import config; print(config.api_token())")"
+RES="$(curl -s -m 20 -H "X-Butler-Token: $APITOK" "http://127.0.0.1:$PORT/say?q=what%20time%20is%20it")"
+unset APITOK
 [ -n "$RES" ] && echo "  self-test: $RES" || warn "Butler did not answer the self-test. Check: sh $ROOT/start.sh status"
-IP="$(python -c "import json; print(json.load(open('$ROOT/device.json'))['ip'])")"
 
 say "Health check"
 python "$ROOT/tools/doctor.py" || warn "Some checks failed: read the fix lines above, then run: python $ROOT/tools/doctor.py"
 
 say "Done"
 cat <<EOF
-  Try it from any phone or PC on your home Wi-Fi:
-    http://$IP:$PORT/say?q=louder
+  Talk to it through your Telegram bot (private chat, owner id only).
+  The HTTP API listens on 127.0.0.1 only and needs the token in ~/.config/tv-butler/api_token
+  (to use the phone Shortcut on Wi-Fi instead, see docs/SHORTCUT.md).
   The model warms up in the background for 1-2 minutes after each start.
   Health check:   python $ROOT/tools/doctor.py   (PASS/WARN/FAIL with a one-line fix for each)
   Speed test:     python $ROOT/tools/bench.py

@@ -82,7 +82,7 @@ Doctor checks adb, the model server, voice, plugins, autostart and Telegram, and
 
 ```bash
 sh ~/tv-butler/start.sh status
-curl -X POST http://127.0.0.1:8099/say -H "Content-Type: application/json" -d '{"text": "what time is it"}'
+curl -X POST http://127.0.0.1:8099/say -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" -H "Content-Type: application/json" -d '{"text": "what time is it"}'
 ```
 
 If you hear nothing from the TV, read [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
@@ -101,15 +101,21 @@ chmod 600 ~/.config/tv-butler/telegram_token
 sh ~/tv-butler/start.sh restart
 ```
 
-3. Open your new bot in Telegram and send `/start`. The first person who does this becomes the owner. Nobody else can control the TV, so do it right away.
+3. Send any message to @userinfobot in Telegram. It answers with your numeric user id. Type it when the installer asks. To set it later, add it to `~/tv-butler/config.json` and restart:
+
+```json
+"telegram_owner_id": "123456789"
+```
+
+Only this id is obeyed, and only in a private chat with the bot. Messages from anyone else and from groups are ignored. Without an owner id the bot does not start.
 
 Plain text goes to the butler. `/status` and `/ping` also work. When you ask for a movie, the bot asks audio, quality and subtitles with buttons. Unanswered questions expire after 2 minutes and never auto-play.
 
-Keep the token private. Anyone who has it can take over the bot.
+Keep the token private. Anyone who has it can read what the bot receives, but still cannot control the TV without being the owner.
 
 ## iPhone Shortcut (Siri, Apple Watch)
 
-Works on your home Wi-Fi. Setup is in [SHORTCUT.md](SHORTCUT.md).
+Off by default (the HTTP API listens on 127.0.0.1 only). To turn it on, see [SHORTCUT.md](SHORTCUT.md).
 
 ## On-screen terminal
 
@@ -127,7 +133,7 @@ sh ~/tv-butler/start.sh status
 After a reboot, Termux:Boot starts it for you. The first reply after a start is slow unless the model is warmed up. Autostart does this. To do it by hand:
 
 ```bash
-curl http://127.0.0.1:8099/warm
+curl -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" http://127.0.0.1:8099/warm
 ```
 
 ## Config file
@@ -147,8 +153,12 @@ Settings are in `~/tv-butler/config.json`. Edit it, then run `sh ~/tv-butler/sta
 | `adb_serial` | Which adb device to use. Normally set by the installer. |
 | `channels_app` | The app used for channel up/down and "channel 5". |
 | `port` | HTTP port. Default 8099. |
+| `host` | Where the HTTP API listens. Default `127.0.0.1` (this box only). `0.0.0.0` opens it to your home network. |
+| `telegram_owner_id` | Your numeric Telegram user id. The only person the bot obeys. |
+| `trace` | `true` writes every adb command and model call to `logs/trace.log` (the terminal panel shows it). Default `false`; the installer turns it on if you choose the panel. |
+| `log_max_bytes` | `butler.log` is moved to `butler.log.1` past this size. Default 1000000 (1 MB). |
 
-Events (one JSON line per request) are in `~/tv-butler/butler.log`. Process output (model server, bot, boot) is in `~/tv-butler/logs/`, and the live trace shown in the terminal panel is `logs/trace.log` (name not checked against the code when this was written, look in `logs/` if it is missing).
+Events (one JSON line per request) are in `~/tv-butler/butler.log`. Process output (model server, bot, boot) is in `~/tv-butler/logs/`, and the live trace shown in the terminal panel is `logs/trace.log` (only written when `trace` is `true`). `butler.log` keeps one older copy, `butler.log.1`.
 
 ```bash
 tail -n 50 ~/tv-butler/butler.log

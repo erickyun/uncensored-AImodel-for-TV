@@ -25,7 +25,7 @@ done
 if ask "Delete the model and llama.cpp build to free space?"; then
   rm -rf "$ROOT/models" "$ROOT/llama.cpp" && echo "model and build deleted"
 fi
-if ask "Delete the Telegram token?"; then rm -rf "$HOME/.config/tv-butler" && echo "token deleted"; fi
+if ask "Delete the Telegram token and the API token?"; then rm -rf "$HOME/.config/tv-butler" && echo "tokens deleted"; fi
 echo "Done. To remove everything: rm -rf $ROOT"
 echo "If you gave storage access: adb -s $SERIAL shell pm revoke com.termux android.permission.READ_EXTERNAL_STORAGE"
 echo "REMINDER: if you turned off \"Verify apps over USB\" to install plugins, turn it back ON:"
