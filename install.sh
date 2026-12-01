@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # TV Butler installer. Run inside Termux on the Android TV box:
-#   curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/erickyun/uncensored-AImodel-for-TV/main/get.sh | bash
 # Options: --yes (no questions, take defaults)  --skip-build  --skip-model  --skip-pkg  --no-telegram
 #          --no-plugins (do not install Termux:API/Boot/Float)  --no-panel (no on-screen terminal)
 #          --build-from-source (do not use the prebuilt llama.cpp)

@@ -33,7 +33,7 @@ case "$MACHINE" in
     ARCH_FLAGS=(-DGGML_NATIVE=ON) ;;
 esac
 # ---- prebuilt binary (armv8l only): verify sha256, smoke test, else fall through to the source build ----
-PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/Bodila51/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-armv8l}"
+PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/erickyun/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-armv8l}"
 try_prebuilt() { # try_prebuilt <asset name>
   local asset="$1" tmp; tmp="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/llama-pre.XXXXXX")" || return 1
   echo "Trying prebuilt llama.cpp: $asset"

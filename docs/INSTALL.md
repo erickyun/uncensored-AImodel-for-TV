@@ -31,7 +31,7 @@ You also need Google TTS (Google Text-to-Speech). Most boxes have it. Check in S
 Open Termux and paste:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/erickyun/uncensored-AImodel-for-TV/main/get.sh | bash
 ```
 
 Leave it alone while it works. Keep the screen on if the box sleeps and kills the install.
@@ -54,7 +54,7 @@ What the installer does, in order, and about how long:
 Options: `--yes` (no questions), `--skip-build`, `--skip-model`, `--skip-pkg`, `--no-telegram`, `--no-panel`, `--no-plugins`, `--build-from-source`. Pass them after `bash -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash -s -- --yes --no-telegram
+curl -fsSL https://raw.githubusercontent.com/erickyun/uncensored-AImodel-for-TV/main/get.sh | bash -s -- --yes --no-telegram
 ```
 
 If Play Protect blocks a plugin install: Settings > Developer options > turn off "Verify apps over USB", run the installer again, then turn it back on.
@@ -62,7 +62,7 @@ If Play Protect blocks a plugin install: Settings > Developer options > turn off
 Prefer to do it by hand? This does the same thing from a clone:
 
 ```bash
-pkg install -y git && git clone https://github.com/Bodila51/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
+pkg install -y git && git clone https://github.com/erickyun/uncensored-AImodel-for-TV ~/tv-butler && bash ~/tv-butler/install.sh
 ```
 
 To see what the installer sees, or to pick a different model later:

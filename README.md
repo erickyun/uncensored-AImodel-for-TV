@@ -38,7 +38,7 @@ The first and third answers are pre-written lines from `butler/script.json`, not
 Open Termux on the box and run one line:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/erickyun/uncensored-AImodel-for-TV/main/get.sh | bash
 ```
 
 It checks your device, installs what is missing, picks a model that fits, and starts the butler. Watch the TV once for the "Allow USB debugging" prompt and press OK.

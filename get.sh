@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # One-line TV Butler installer. In Termux on the TV box:
-#   curl -fsSL https://raw.githubusercontent.com/Bodila51/uncensored-AImodel-for-TV/main/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/erickyun/uncensored-AImodel-for-TV/main/get.sh | bash
 # Extra options are passed to install.sh:  curl ... | bash -s -- --yes --no-panel
 set -u
 REPO="https://github.com/erickyun/uncensored-AImodel-for-TV"
