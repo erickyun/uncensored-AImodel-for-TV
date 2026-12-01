@@ -1,0 +1,32 @@
+{
+  "port": 8099,
+  "host": "127.0.0.1",
+  "telegram_owner_id": "",
+  "youtube_app": "",
+  "llm_port": 8081,
+  "model_path": "/data/data/com.termux/files/home/tv-butler/models/model.gguf",
+  "model_id": "",
+  "threads": 4,
+  "ctx": 1024,
+  "no_repack": false,
+  "adb_serial": "127.0.0.1:5555",
+  "channels_app": "",
+  "home_apps_tab_steps": 0,
+  "reply_lang": "en",
+  "persona": "rude",
+  "bedtime": "23:30",
+  "kids_bedtime": "21:00",
+  "kids_limit_min": 60,
+  "roast": "bank",
+  "voice": true,
+  "ask_settings": true,
+  "trace": false,
+  "log_max_bytes": 1000000,
+  "panel": {
+    "x": 1344,
+    "y": 0,
+    "w": 576,
+    "h": 1080
+  },
+  "tts_stream": "MUSIC"
+}

@@ -138,7 +138,13 @@ curl -H "X-Butler-Token: $(cat ~/.config/tv-butler/api_token)" http://127.0.0.1:
 
 ## Config file
 
-Settings are in `~/tv-butler/config.json`. Edit it, then run `sh ~/tv-butler/start.sh restart`.
+Settings are in `~/tv-butler/config.json`. install.sh creates it (step 4) with every setting and its default, then fills in the values for your box. It is not in git (it holds your owner id and box settings), so `git pull` never overwrites it. [`config.example.json`](../config.example.json) in the repo shows all settings with their defaults. Edit config.json, then run `sh ~/tv-butler/start.sh restart`.
+
+No config.json yet (for example after a manual install)? Start from the example:
+
+```bash
+cp ~/tv-butler/config.example.json ~/tv-butler/config.json
+```
 
 | Key | What it does |
 | --- | --- |
