@@ -123,7 +123,7 @@ Commands:
 
 | Command | What it does |
 | --- | --- |
-| `/remote` | A keyboard of buttons: Vol −, Mute, Vol +, Rewind, Play/Pause, Forward, Back, Home, Screenshot, TV on, TV off. Each press shows its result as a short popup. |
+| `/remote` | A keyboard of buttons: Vol −, Mute, Vol +, Rewind, Play/Pause, Forward, Back, Home, Screenshot, TV on, TV off, Close. Each press shows its result as a short popup; Close removes the remote from the chat. |
 | `/screenshot` | Sends a photo of what is on the TV now. |
 | `/status` | Is the butler up, kids mode, sleep timer, internet. |
 | `/update` | First owner only. Shows the current and the latest commit of the update branch and asks before doing anything. On **Update**: fetches it, runs the tests, restarts the butler and the bot, and reports each step. If the tests fail, it goes back to the commit it had. It refuses when files in the repo were edited on the box. It does not rebuild llama.cpp or download a model: when those files changed, it tells you to run `install.sh`. |

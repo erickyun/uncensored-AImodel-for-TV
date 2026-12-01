@@ -52,8 +52,9 @@ class KeyboardTests(unittest.TestCase):
     def test_keyboard_has_exactly_the_remote_keys(self):
         kb = bot.remote_keyboard()
         data = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
-        self.assertEqual(sorted(data), sorted(["rc:" + c for c in butler.REMOTE_CMDS] + ["rc:screenshot"]))
-        self.assertEqual([len(r) for r in kb["inline_keyboard"]], [3, 3, 3, 2])
+        self.assertEqual(sorted(data), sorted(["rc:" + c for c in butler.REMOTE_CMDS] + ["rc:screenshot", "rc:close"]))
+        self.assertEqual([len(r) for r in kb["inline_keyboard"]], [3, 3, 3, 2, 1])
+        self.assertEqual(kb["inline_keyboard"][-1][0]["callback_data"], "rc:close")
         for row in kb["inline_keyboard"]:
             for b in row:
                 self.assertTrue(b["text"].strip())
@@ -84,6 +85,30 @@ class CallbackTests(unittest.TestCase):
         rec = Recorder()
         run(rec, bot.on_callback, callback("rc:open_url"), OWNERS)
         self.assertEqual(rec.remote, [])
+
+    def test_close_deletes_the_remote(self):
+        rec = Recorder()
+        run(rec, bot.on_callback, callback("rc:close"), OWNERS)
+        self.assertIn(("deleteMessage", {"chat_id": OWNER, "message_id": 7}), rec.api)
+        self.assertEqual(rec.remote, [])  # nothing sent to the butler
+
+    def test_close_falls_back_to_removing_buttons(self):
+        calls = []
+
+        def api(method, **p):
+            calls.append((method, p))
+            if method == "deleteMessage":
+                raise OSError("message can't be deleted")  # e.g. older than 48 h
+            return {}
+        with mock.patch.object(bot, "api", api), mock.patch.object(bot, "butler_remote", lambda c: "x"):
+            bot.on_callback(callback("rc:close"), OWNERS)
+        edits = [p for m, p in calls if m == "editMessageText"]
+        self.assertEqual(edits, [{"chat_id": OWNER, "message_id": 7, "text": "Remote closed. /remote opens it again."}])
+
+    def test_close_from_stranger_ignored(self):
+        rec = Recorder()
+        run(rec, bot.on_callback, callback("rc:close", from_id="999999999", chat_id="999999999"), OWNERS)
+        self.assertFalse(any(m in ("deleteMessage", "editMessageText") for m, _ in rec.api))
 
     def test_screenshot_button_sends_photo(self):
         rec = Recorder()

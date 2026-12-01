@@ -43,12 +43,14 @@ HELP = ("Write to me like to a person: 'play Dune and turn off in 2 hours', 'lou
         "/status: is everything up\n"
         "/update: get the latest code (first owner only)")
 SCREENSHOT_FAILED = "Could not take a screenshot. Is adb connected? Try /status."
-# the /remote keyboard: (label, command) rows; commands must be in the butler's REMOTE_CMDS (or "screenshot")
+# the /remote keyboard: (label, command) rows; commands must be in the butler's REMOTE_CMDS,
+# except "screenshot" and "close", which the bot handles itself
 REMOTE_KEYS = [
     [("🔉 Vol −", "vol_down"), ("🔇 Mute", "mute"), ("🔊 Vol +", "vol_up")],
     [("⏪ Rewind", "skip_back"), ("⏯ Play/Pause", "play_pause"), ("⏩ Forward", "skip_fwd")],
     [("↩️ Back", "back"), ("🏠 Home", "home"), ("📸 Screenshot", "screenshot")],
     [("📺 TV on", "tv_on"), ("⏻ TV off", "tv_off")],
+    [("✖️ Close", "close")],
 ]
 REMOTE_ALLOWED = {cmd for row in REMOTE_KEYS for _, cmd in row}
 
@@ -167,7 +169,22 @@ def ask_message(chat, ask):
 
 
 def on_remote(cb, chat, cmd):
-    """A remote key: run it, show the result as a popup; the keyboard message stays as it is."""
+    """A remote key: run it, show the result as a popup; the keyboard message stays as it is.
+    Close: delete the remote message (or, when Telegram refuses, drop its buttons)."""
+    if cmd == "close":
+        try:
+            api("answerCallbackQuery", callback_query_id=cb["id"])
+        except Exception:
+            pass
+        mid = (cb.get("message") or {}).get("message_id")
+        try:
+            api("deleteMessage", chat_id=chat, message_id=mid)
+        except Exception:  # e.g. older than 48 hours: keep the message, remove the keyboard
+            try:
+                api("editMessageText", chat_id=chat, message_id=mid, text="Remote closed. /remote opens it again.")
+            except Exception:
+                pass
+        return
     if cmd == "screenshot":
         try:
             api("answerCallbackQuery", callback_query_id=cb["id"], text="Taking a screenshot...")
