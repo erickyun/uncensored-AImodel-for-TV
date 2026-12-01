@@ -24,6 +24,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -eo pipefail -c 'exec > >(tee -a "$RUNNER_TEMP/step.log") 2>&1; bash -eo pipefail "$0"' {0}
     strategy:
       fail-fast: false
       matrix:
@@ -100,6 +103,14 @@ jobs:
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C pkg -cf - bin | gzip -n > "$F"
           sha256sum "$F" | tee "$F.sha256"
           echo "F=$F" >> "$GITHUB_ENV"
+
+      - name: Show the failing output as annotations
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/step.log" ] || exit 0
+          grep -E "error|Error|ERROR|fatal|undefined|No such|not found|Assert" "$RUNNER_TEMP/step.log" | head -n 25 | while IFS= read -r l; do echo "::error::${l:0:400}"; done
+          tail -n 15 "$RUNNER_TEMP/step.log" | while IFS= read -r l; do echo "::warning::${l:0:400}"; done
 
       - uses: actions/upload-artifact@v4
         with:
