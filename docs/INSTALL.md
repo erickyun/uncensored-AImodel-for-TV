@@ -117,7 +117,18 @@ Several people can control the TV: list all their ids (each person gets theirs f
 
 Everyone listed has full control, each in their own private chat with the bot, and the replies and choice buttons go only to the person who asked. There is one TV, so a new command from one person cancels a choice still waiting for another. If any entry is not a valid id, the bot stays off until it is fixed (`python ~/tv-butler/tools/doctor.py` or `sh ~/tv-butler/start.sh` shows which one).
 
-Plain text goes to the butler. `/status` and `/ping` also work. When you ask for a movie, the bot asks audio, quality and subtitles with buttons. Unanswered questions expire after 2 minutes and never auto-play.
+Plain text goes to the butler. When you ask for a movie, the bot asks audio, quality and subtitles with buttons. Unanswered questions expire after 2 minutes and never auto-play.
+
+Commands:
+
+| Command | What it does |
+| --- | --- |
+| `/remote` | A keyboard of buttons: Vol −, Mute, Vol +, Rewind, Play/Pause, Forward, Back, Home, Screenshot, TV on, TV off, Close. Each press shows its result as a short popup; Close removes the remote from the chat. |
+| `/screenshot` | Sends a photo of what is on the TV now. |
+| `/status` | Is the butler up, kids mode, sleep timer, internet. |
+| `/update` | First owner only. Shows the current and the latest commit of the update branch and asks before doing anything. On **Update**: fetches it, runs the tests, restarts the butler and the bot, and reports each step. If the tests fail, it goes back to the commit it had. It refuses when files in the repo were edited on the box. It does not rebuild llama.cpp or download a model: when those files changed, it tells you to run `install.sh`. |
+
+The update branch is `update_branch` in config.json. Empty means the branch the box is on now (the one you installed from). Set it to switch, for example `"update_branch": "main"`.
 
 Keep the token private. Anyone who has it can read what the bot receives, but still cannot control the TV without being the owner.
 
@@ -170,6 +181,7 @@ cp ~/tv-butler/config.example.json ~/tv-butler/config.json
 | `host` | Where the HTTP API listens. Default `127.0.0.1` (this box only). `0.0.0.0` opens it to your home network. |
 | `telegram_owner_id` | Numeric Telegram user id of who may control the TV: `"123456789"`, or several as `["123456789", "987654321"]`. Nobody else is obeyed. |
 | `youtube_app` | Empty = automatic: SmartTube if installed, else official YouTube. Or a package name, e.g. `org.smarttube.stable` or `com.google.android.youtube.tv`. |
+| `update_branch` | Git branch `/update` pulls from. Empty = the branch the box is on now. |
 | `trace` | `true` writes every adb command and model call to `logs/trace.log` (the terminal panel shows it). Default `false`; the installer turns it on if you choose the panel. |
 | `log_max_bytes` | `butler.log` is moved to `butler.log.1` past this size. Default 1000000 (1 MB). |
 

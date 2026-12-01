@@ -19,6 +19,7 @@ DEFAULTS = {
     "host": "127.0.0.1",                # "0.0.0.0" opens the API to the home network (phone Shortcut)
     "telegram_owner_id": "",            # numeric Telegram user id(s) the bot obeys: "123" or ["123", "456"]
     "youtube_app": "",                  # "" = auto: SmartTube if installed, else official YouTube; or a package name
+    "update_branch": "",                # git branch /update pulls; "" = the branch the box is on now
     "llm_port": 8081,                   # llama-server, localhost only
     "model_path": os.path.join(ROOT, "models", "model.gguf"),
     "model_id": "",                     # catalog id, informational
