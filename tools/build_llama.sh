@@ -42,10 +42,10 @@ esac
 # Empty = never download that one, build from source. Provenance:
 #   gh attestation verify <file>.tar.gz -R erickyun/uncensored-AImodel-for-TV
 PREBUILT_BASE="${PREBUILT_BASE:-https://github.com/erickyun/uncensored-AImodel-for-TV/releases/download/llama-v1.0.0-b1b770d}"
-PREBUILT_SHA256_ARMV8L=""            # llama-termux-armv8l.tar.gz
-PREBUILT_SHA256_ARMV8L_DOTPROD=""    # llama-termux-armv8l-dotprod.tar.gz
-PREBUILT_SHA256_AARCH64=""           # llama-termux-aarch64.tar.gz
-PREBUILT_SHA256_AARCH64_DOTPROD=""   # llama-termux-aarch64-dotprod.tar.gz
+PREBUILT_SHA256_ARMV8L="e43459ffb2f39add115d6e6a305f39195ed94621cc56b2aaae4a3b91f5221357"            # llama-termux-armv8l.tar.gz
+PREBUILT_SHA256_ARMV8L_DOTPROD="474cbd041251479c3af38cbf0693878dd0c2d4e68dee3b6e2331067ad7d77846"    # llama-termux-armv8l-dotprod.tar.gz
+PREBUILT_SHA256_AARCH64="63966df59bf8e315888ea6ae6e10f33d705d08118c48620fba05d30e285a6599"           # llama-termux-aarch64.tar.gz
+PREBUILT_SHA256_AARCH64_DOTPROD="6c9c69ff6b3237e2272f253108af9d651e25fa360e2c38f2c60f511cda4c493a"   # llama-termux-aarch64-dotprod.tar.gz
 try_prebuilt() { # try_prebuilt <asset name> <sha256 pinned in this file>
   local asset="$1" want; want="$(printf '%s' "${2:-}" | tr 'A-F' 'a-f')"
   if ! printf '%s' "$want" | grep -qE '^[0-9a-f]{64}$'; then
