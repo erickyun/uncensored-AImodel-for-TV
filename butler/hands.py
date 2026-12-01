@@ -94,6 +94,17 @@ def screen():
     return px
 
 
+def screenshot_png():
+    """The TV screen as PNG bytes, or b"" when adb gives nothing usable."""
+    trace(f"$ adb -s {DEV} exec-out screencap -p")
+    try:
+        out = subprocess.run(["adb", "-s", DEV, "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout
+    except Exception as e:
+        trace(f"  ! screencap failed: {e!r}")
+        return b""
+    return out if isinstance(out, bytes) and out.startswith(b"\x89PNG") else b""
+
+
 def wake():
     if not awake():
         key("KEYCODE_WAKEUP")

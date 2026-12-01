@@ -330,6 +330,9 @@ def do_action(cmd, arg, lang):
     return fn() if fn else f"unknown {cmd}"
 
 
+# keys the Telegram remote may press (POST /remote); nothing else gets through that door
+REMOTE_CMDS = ("vol_up", "vol_down", "mute", "play_pause", "skip_back", "skip_fwd", "back", "home", "tv_on", "tv_off")
+
 INSTANT = {"panel_on", "panel_off", "timer", "timer_cancel"}  # never wait for the WORK lock
 
 
@@ -998,6 +1001,12 @@ class H(BaseHTTPRequestHandler):
             self._send(handle(qs["q"][0]))
         elif p == "/ping":
             self._send({"ok": True, "tts": HAS_TTS, "toast": HAS_TOAST})
+        elif p == "/screenshot":
+            png = hands.screenshot_png()
+            if png.startswith(b"\x89PNG"):
+                self._send(png, "image/png")
+            else:
+                self._send({"ok": False, "error": "no screenshot"}, code=502)
         elif p == "/warm":  # warm up the model prompt cache in both languages, no voice
             out = {}
             for lang, q in (("ru", "привет"), ("en", "hi")):
@@ -1064,6 +1073,20 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(413)
         raw = self.rfile.read(n).decode("utf-8", "replace") if n > 0 else ""
         chat = None
+        if urllib.parse.urlparse(self.path).path == "/remote":  # one key from the Telegram remote
+            try:
+                cmd = json.loads(raw).get("cmd")
+            except Exception:
+                cmd = None
+            if not isinstance(cmd, str) or cmd not in REMOTE_CMDS:
+                return self._send({"ok": False, "error": "not allowed"}, code=400)
+            t0 = time.time()
+            try:
+                res = do_action(cmd, None, STATE.get("reply_lang") or "en")
+            except Exception as e:
+                res = f"error {e!r}"
+            log(event="remote", cmd=cmd, res=res, ms=int((time.time() - t0) * 1000))
+            return self._send({"ok": True, "res": res})
         if urllib.parse.urlparse(self.path).path == "/choose":  # a pressed button from Telegram
             try:
                 b = json.loads(raw)
