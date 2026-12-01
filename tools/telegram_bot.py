@@ -35,7 +35,24 @@ from config import CFG, CONF_DIR, TOKEN_HEADER, api_token, owner_ids  # noqa: E4
 BUTLER = f"http://127.0.0.1:{CFG['port']}"
 TOKEN = API = BUTLER_TOKEN = ""  # set in main(): importing this module (tests) needs no files
 HELP = ("Write to me like to a person: 'play Dune and turn off in 2 hours', 'louder', "
-        "'open Netflix', a YouTube link, or just chat. /status shows if everything is up.")
+        "'open Netflix', a YouTube link, or just chat.\n"
+        "/remote: buttons for volume, playback, Home, TV on/off\n"
+        "/screenshot: what is on the TV right now\n"
+        "/status: is everything up")
+SCREENSHOT_FAILED = "Could not take a screenshot. Is adb connected? Try /status."
+# the /remote keyboard: (label, command) rows; commands must be in the butler's REMOTE_CMDS (or "screenshot")
+REMOTE_KEYS = [
+    [("🔉 Vol −", "vol_down"), ("🔇 Mute", "mute"), ("🔊 Vol +", "vol_up")],
+    [("⏪ Rewind", "skip_back"), ("⏯ Play/Pause", "play_pause"), ("⏩ Forward", "skip_fwd")],
+    [("↩️ Back", "back"), ("🏠 Home", "home"), ("📸 Screenshot", "screenshot")],
+    [("📺 TV on", "tv_on"), ("⏻ TV off", "tv_off")],
+]
+REMOTE_ALLOWED = {cmd for row in REMOTE_KEYS for _, cmd in row}
+
+
+def remote_keyboard():
+    return {"inline_keyboard": [[{"text": label, "callback_data": f"rc:{cmd}"} for label, cmd in row]
+                                for row in REMOTE_KEYS]}
 
 
 def from_owner(obj, chat, owners):
@@ -64,6 +81,68 @@ def butler_say(text):
         return f"The butler is not answering ({e.__class__.__name__}). Try /status."
 
 
+def butler_remote(cmd):
+    """Press one remote key on the butler. Returns a short text for the popup."""
+    body = json.dumps({"cmd": cmd}).encode()
+    req = urllib.request.Request(BUTLER + "/remote", body, {"Content-Type": "application/json", TOKEN_HEADER: BUTLER_TOKEN})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return str(json.load(r).get("res") or "Done.")[:190]
+    except Exception as e:
+        return f"The butler is not answering ({e.__class__.__name__}). Try /status."
+
+
+def butler_screenshot():
+    """PNG bytes of the TV screen, or None."""
+    req = urllib.request.Request(BUTLER + "/screenshot", headers={TOKEN_HEADER: BUTLER_TOKEN})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            png = r.read()
+    except Exception:
+        return None
+    return png if png.startswith(b"\x89PNG") else None
+
+
+def send_photo(chat, png, caption=""):
+    """sendPhoto with a multipart upload (standard library only)."""
+    boundary = "tvbutler" + os.urandom(8).hex()
+    parts = []
+    for name, value in (("chat_id", str(chat)), ("caption", caption)):
+        if value:
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="screen.png"\r\n'
+                 f"Content-Type: image/png\r\n\r\n".encode() + png + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(API + "sendPhoto", b"".join(parts),
+                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=70) as r:
+        return json.load(r)
+
+
+def send_screenshot(chat):
+    png = butler_screenshot()
+    if png:
+        send_photo(chat, png, "TV screen")
+    else:
+        api("sendMessage", chat_id=chat, text=SCREENSHOT_FAILED)
+
+
+def deliver(chat, reply):
+    """Send what handle() returned: text, a butler dict with a question, the remote, or a screenshot."""
+    if isinstance(reply, tuple) and reply[0] == "remote":
+        api("sendMessage", chat_id=chat, text="Remote", reply_markup=json.dumps(remote_keyboard()))
+    elif isinstance(reply, tuple) and reply[0] == "photo":
+        if reply[1]:
+            send_photo(chat, reply[1], "TV screen")
+        else:
+            api("sendMessage", chat_id=chat, text=SCREENSHOT_FAILED)
+    elif isinstance(reply, dict):  # the butler asks for settings: reply text, then the first question
+        api("sendMessage", chat_id=chat, text=reply.get("reply") or "Done.")
+        ask_message(chat, reply["ask"])
+    else:
+        api("sendMessage", chat_id=chat, text=reply)
+
+
 def butler_choose(aid, value):
     body = json.dumps({"id": aid, "value": value}).encode()
     req = urllib.request.Request(BUTLER + "/choose", body, {"Content-Type": "application/json", TOKEN_HEADER: BUTLER_TOKEN})
@@ -81,15 +160,33 @@ def ask_message(chat, ask):
         reply_markup=json.dumps({"inline_keyboard": [buttons]}))
 
 
+def on_remote(cb, chat, cmd):
+    """A remote key: run it, show the result as a popup; the keyboard message stays as it is."""
+    if cmd == "screenshot":
+        try:
+            api("answerCallbackQuery", callback_query_id=cb["id"], text="Taking a screenshot...")
+        except Exception:
+            pass
+        send_screenshot(chat)
+        return
+    res = butler_remote(cmd)
+    try:
+        api("answerCallbackQuery", callback_query_id=cb["id"], text=res)
+    except Exception:
+        pass
+
+
 def on_callback(cb, owners):
-    """A pressed button: owners only, edit the question to the answer, send the next one."""
+    """A pressed button: owners only. Remote keys (rc:) or settings questions (ask:)."""
     msg = cb.get("message") or {}
     chat = str(msg.get("chat", {}).get("id", ""))
+    data = cb.get("data") or ""
+    if data.startswith("rc:") and data[3:] in REMOTE_ALLOWED and from_owner(cb, msg.get("chat") or {}, owners):
+        return on_remote(cb, chat, data[3:])
     try:
         api("answerCallbackQuery", callback_query_id=cb["id"])
     except Exception:
         pass
-    data = cb.get("data") or ""
     if not from_owner(cb, msg.get("chat") or {}, owners) or not data.startswith("ask:"):
         return
     try:
@@ -135,6 +232,10 @@ def handle(text):
         return HELP
     if cmd == "/status":
         return status()
+    if cmd == "/remote":
+        return ("remote", None)
+    if cmd == "/screenshot":
+        return ("photo", butler_screenshot())
     if t.startswith("/"):
         return "Unknown command. " + HELP
     return butler_say(t)
@@ -182,11 +283,7 @@ def main():
             except Exception as e:
                 reply = f"Error: {e}"
             try:
-                if isinstance(reply, dict):  # the butler asks for settings: reply text, then the first question
-                    api("sendMessage", chat_id=chat, text=reply.get("reply") or "Done.")
-                    ask_message(chat, reply["ask"])
-                else:
-                    api("sendMessage", chat_id=chat, text=reply)
+                deliver(chat, reply)
             except Exception:
                 pass
 
